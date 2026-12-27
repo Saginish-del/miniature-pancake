@@ -426,6 +426,142 @@ class TestRadarCore(unittest.TestCase):
         self.assertEqual(result.items[0].external_id, "owner/repo#42")
         self.assertEqual(result.items[0].budget_hint, "💎 $500")
 
+    @patch("aiohttp.ClientSession.get")
+    def test_github_bounty_platform_detection_and_stale_filtering(self, mock_get):
+        cfg = BotConfig(
+            tg_api_id=123,
+            tg_api_hash="abc",
+            bot_token="123:abc",
+            admin_chat_id=1,
+            github_queries=("is:issue is:open bounty",),
+            github_include_assigned=False,
+        )
+        fetcher = GitHubBountyFetcher(cfg)
+
+        mock_resp = AsyncMock()
+        mock_resp.status = 200
+        mock_resp.charset = "utf-8"
+        mock_resp.headers = {}
+        mock_resp.content = None
+        mock_resp.read = AsyncMock(return_value=json.dumps({
+            "items": [
+                {
+                    "id": 1,
+                    "number": 10,
+                    "title": "Add OAuth support",
+                    "body": "Funded via https://console.algora.io/challenges/10\n/bounty $750",
+                    "state": "open",
+                    "assignees": [],
+                    "html_url": "https://github.com/org/app/issues/10",
+                    "repository_url": "https://api.github.com/repos/org/app",
+                    "labels": [{"name": "💎 Bounty"}, {"name": "enhancement"}],
+                    "user": {"login": "owner"},
+                    "created_at": "2024-01-01T00:00:00Z",
+                },
+                {
+                    "id": 2,
+                    "number": 11,
+                    "title": "Fix parser crash",
+                    "body": "Reward via Opire: /reward 300 USDC at https://app.opire.dev/issues/11",
+                    "state": "open",
+                    "assignees": [],
+                    "html_url": "https://github.com/org/app/issues/11",
+                    "repository_url": "https://api.github.com/repos/org/app",
+                    "labels": [{"name": "help wanted"}],
+                    "user": {"login": "owner"},
+                    "created_at": "2024-01-02T00:00:00Z",
+                },
+                {
+                    "id": 3,
+                    "number": 12,
+                    "title": "Speed up indexing",
+                    "body": "Already taken by someone",
+                    "state": "open",
+                    "assignees": [],
+                    "html_url": "https://github.com/org/app/issues/12",
+                    "repository_url": "https://api.github.com/repos/org/app",
+                    "labels": [{"name": "bounty"}, {"name": "bounty claimed"}],
+                    "user": {"login": "owner"},
+                    "created_at": "2024-01-02T00:00:00Z",
+                },
+                {
+                    "id": 4,
+                    "number": 13,
+                    "title": "[Claimed] Refactor CLI",
+                    "body": "/bounty $200",
+                    "state": "open",
+                    "assignees": [],
+                    "html_url": "https://github.com/org/app/issues/13",
+                    "repository_url": "https://api.github.com/repos/org/app",
+                    "labels": [{"name": "bounty"}],
+                    "user": {"login": "owner"},
+                    "created_at": "2024-01-02T00:00:00Z",
+                },
+                {
+                    "id": 5,
+                    "number": 14,
+                    "title": "Locked issue",
+                    "body": "/bounty $100",
+                    "state": "open",
+                    "locked": True,
+                    "assignees": [],
+                    "html_url": "https://github.com/org/app/issues/14",
+                    "repository_url": "https://api.github.com/repos/org/app",
+                    "labels": [{"name": "bounty"}],
+                    "user": {"login": "owner"},
+                    "created_at": "2024-01-02T00:00:00Z",
+                },
+                {
+                    "id": 6,
+                    "number": 15,
+                    "title": "Assigned via legacy field",
+                    "body": "/bounty $150",
+                    "state": "open",
+                    "assignees": [],
+                    "assignee": {"login": "alice"},
+                    "html_url": "https://github.com/org/app/issues/15",
+                    "repository_url": "https://api.github.com/repos/org/app",
+                    "labels": [{"name": "bounty"}],
+                    "user": {"login": "owner"},
+                    "created_at": "2024-01-02T00:00:00Z",
+                },
+                {
+                    "id": 7,
+                    "number": 16,
+                    "title": "Support webhook retries",
+                    "body": "Backed on https://polar.sh/org/app",
+                    "state": "open",
+                    "assignees": [],
+                    "html_url": "https://github.com/org/app/issues/16",
+                    "repository_url": "https://api.github.com/repos/org/app",
+                    "labels": [{"name": "$250"}],
+                    "user": {"login": "owner"},
+                    "created_at": "2024-01-03T00:00:00Z",
+                },
+            ]
+        }).encode("utf-8"))
+        mock_get.return_value.__aenter__.return_value = mock_resp
+
+        async def _run():
+            async with aiohttp.ClientSession() as session:
+                return await fetcher.fetch(session, "is:issue is:open bounty")
+
+        result = asyncio.run(_run())
+
+        self.assertEqual([item.external_id for item in result.items], ["org/app#10", "org/app#11", "org/app#16"])
+        # Algora
+        self.assertIn("algora", result.items[0].tags)
+        self.assertEqual(result.items[0].budget_hint, "/bounty $750")
+        self.assertTrue(result.items[0].is_crypto_hint)
+        # Opire
+        self.assertIn("opire", result.items[1].tags)
+        self.assertEqual(result.items[1].budget_hint, "/reward 300 USDC")
+        self.assertTrue(result.items[1].is_crypto_hint)
+        # Polar label amount
+        self.assertIn("polar", result.items[2].tags)
+        self.assertEqual(result.items[2].budget_hint, "$250")
+        self.assertTrue(result.items[2].is_crypto_hint)
+
     # --- 4. Scoring & LLM Filter Tests ---
     def test_stack_and_crypto_detection(self):
         text_go = "Looking for Golang / Go backend developer to build high-load API service. Let us go build it! Budget 2000 USDT."

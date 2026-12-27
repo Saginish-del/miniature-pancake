@@ -72,13 +72,57 @@ _CRYPTO_HINT_RE = re.compile(
 )
 
 _BOUNTY_AMOUNT_RES: tuple[re.Pattern[str], ...] = (
-    re.compile(r"💎\s*(?:\$\s*\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:usd|usdt|usdc|btc|eth|sol))", re.IGNORECASE),
-    re.compile(r"\b(?:bounty|reward|prize)\s*[:=-]?\s*\$?\s*\d[\d,]*(?:\.\d{1,2})?\s*(?:usd|usdt|usdc|btc|eth|sol|€|eur|£|gbp)?", re.IGNORECASE),
-    re.compile(r"\$\s*\d[\d,]*(?:\.\d{1,2})?\s*(?:usd|usdt|usdc|bounty)?", re.IGNORECASE),
-    re.compile(r"\b\d[\d,]*(?:\.\d{1,2})?\s*(?:usdt|usdc|btc|eth|sol)\b", re.IGNORECASE),
+    # Algora / emoji bounty badges: 💎 $500, 💎 500 USD, 💰 $250, 🏆 $1,000
+    re.compile(r"[💎💰🏆💵]\s*(?:\$\s*\d[\d,]*(?:\.\d{1,2})?k?|\d[\d,]*(?:\.\d{1,2})?k?\s*(?:usdt|usdc|usd|btc|eth|sol|eur|gbp)?\b)", re.IGNORECASE),
+    # Polar / Algora / Opire / Gitcoin slash commands or explicit reward lines:
+    # /bounty $250, /reward 500, Bounty: $1,200, Reward = 300 USDC
+    re.compile(r"(?:/|\b)(?:bounty|reward|prize|payout|grant|funded)\s*[:=-]?\s*(?:[$€£]\s*\d[\d,]*(?:\.\d{1,2})?k?|\d[\d,]*(?:\.\d{1,2})?k?\s*(?:usdt|usdc|usd|btc|eth|sol|sats|eur|gbp)\b)", re.IGNORECASE),
+    # Bracketed / label formats: [$500], [500 USDC], bounty-$250, reward:100
+    re.compile(r"(?:\b(?:bounty|reward)\s*[:\-]\s*)?\$\s*\d[\d,]*(?:\.\d{1,2})?k?(?:\s*(?:usdt|usdc|usd|bounty)\b)?", re.IGNORECASE),
+    re.compile(r"[€£]\s*\d[\d,]*(?:\.\d{1,2})?k?(?:\s*(?:eur|gbp|bounty)\b)?", re.IGNORECASE),
+    re.compile(r"\b\d[\d,]*(?:\.\d{1,2})?k?\s*(?:usdt|usdc|btc|eth|sol|sats)\b", re.IGNORECASE),
 )
 
-_BOUNTY_LABEL_TOKENS: tuple[str, ...] = ("bounty", "reward", "algora", "opire", "polar", "paid")
+_BOUNTY_LABEL_TOKENS: tuple[str, ...] = ("bounty", "reward", "algora", "opire", "polar", "gitcoin", "paid", "💎")
+
+# Labels indicating a GitHub issue is already claimed/blocked/in-progress/invalid
+_CLAIMED_OR_STALE_LABEL_TOKENS: tuple[str, ...] = (
+    "bounty claimed",
+    "claimed",
+    "awarded",
+    "completed",
+    "rewarded",
+    "paid out",
+    "in progress",
+    "in-progress",
+    "wip",
+    "assigned",
+    "taken",
+    "duplicate",
+    "wontfix",
+    "won't fix",
+    "invalid",
+    "stale",
+    "on hold",
+    "blocked",
+    "expired",
+    "archived",
+    "closed",
+)
+
+# Phrases in title indicating an already claimed/resolved/cancelled bounty
+_CLAIMED_TITLE_RE = re.compile(
+    r"^\s*[\[(]\s*(?:claimed|awarded|paid|completed|done|resolved|closed|cancelled|canceled|expired|stale|duplicate)\b",
+    re.IGNORECASE,
+)
+
+# Explicit platform markers in labels or body (Algora / Opire / Polar / Gitcoin)
+_PLATFORM_MARKER_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("algora", re.compile(r"\balgora\b|console\.algora\.io|/bounty\s+\$?\d", re.IGNORECASE)),
+    ("opire", re.compile(r"\bopire\b|app\.opire\.dev|/reward\s+\$?\d|/claim\b", re.IGNORECASE)),
+    ("polar", re.compile(r"\bpolar\.sh\b|\bpolar\b.*?\bfund", re.IGNORECASE)),
+    ("gitcoin", re.compile(r"\bgitcoin\b|explorer\.gitcoin\.co", re.IGNORECASE)),
+)
 
 _GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _GITHUB_REPO_API_RE = re.compile(r"/repos/([^/]+/[^/]+?)(?:/|$)")
@@ -188,7 +232,9 @@ def _has_crypto_hint(text: str) -> bool:
 
 def _extract_bounty_hint(labels: Sequence[str], title: str, body: str) -> str:
     """Extract a concise bounty/reward amount string from GitHub labels, title, or body."""
-    candidates = [" ".join(labels), title, body[:1200]]
+    # Check labels individually first so adjacent numeric labels do not merge awkwardly
+    label_chunks = [lbl for lbl in labels if lbl]
+    candidates = [*label_chunks, title, body[:1600]]
     for chunk in candidates:
         if not chunk:
             continue
@@ -197,6 +243,42 @@ def _extract_bounty_hint(labels: Sequence[str], title: str, body: str) -> str:
             if match:
                 return _WS_COLLAPSE_RE.sub(" ", match.group(0)).strip()
     return ""
+
+
+def _is_claimed_or_stale_issue(
+    labels: Sequence[str],
+    title: str,
+    *,
+    locked: bool = False,
+    state_reason: str = "",
+) -> bool:
+    """Return True if a GitHub issue is locked, not_planned, claimed, WIP, or stale."""
+    if locked:
+        return True
+    if state_reason and state_reason.strip().lower() in {"completed", "not_planned", "duplicate"}:
+        return True
+    if title and _CLAIMED_TITLE_RE.search(title):
+        return True
+    for raw_label in labels:
+        low = _WS_COLLAPSE_RE.sub(" ", raw_label.strip().lower())
+        if not low:
+            continue
+        for token in _CLAIMED_OR_STALE_LABEL_TOKENS:
+            if token == low or re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", low):
+                return True
+    return False
+
+
+def _detect_bounty_platforms(labels: Sequence[str], title: str, body: str) -> list[str]:
+    """Detect bounty platform names (algora, opire, polar, gitcoin) from issue metadata/body."""
+    combined = "\n".join([*labels, title, body[:2000]])
+    if not combined:
+        return []
+    platforms: list[str] = []
+    for name, pattern in _PLATFORM_MARKER_RES:
+        if pattern.search(combined):
+            platforms.append(name)
+    return platforms
 
 
 def _is_closed_or_offer_flair(flair: str) -> bool:
@@ -880,6 +962,22 @@ class GitHubBountyFetcher:
                 error=f"GitHub error for {normalized!r}: {exc}",
             )
 
+    def _is_crypto_hint_for_issue(
+        self,
+        labels: Sequence[str],
+        title: str,
+        body: str,
+        platforms: Sequence[str],
+    ) -> bool:
+        labels_joined = " ".join(labels).lower()
+        return bool(
+            platforms
+            or _has_crypto_hint(labels_joined)
+            or _has_crypto_hint(title)
+            or _has_crypto_hint(body[:1500])
+            or any(tok in labels_joined for tok in _BOUNTY_LABEL_TOKENS)
+        )
+
     def _parse_issues(
         self,
         raw_issues: Sequence[Any],
@@ -905,6 +1003,8 @@ class GitHubBountyFetcher:
             assignees = issue.get("assignees")
             if not include_assigned and isinstance(assignees, list) and len(assignees) > 0:
                 continue
+            if not include_assigned and isinstance(issue.get("assignee"), dict):
+                continue
 
             title = str(issue.get("title") or "").strip()
             body = str(issue.get("body") or "").strip()
@@ -921,6 +1021,15 @@ class GitHubBountyFetcher:
                             labels.append(name)
                     elif isinstance(lbl, str) and lbl.strip():
                         labels.append(lbl.strip())
+
+            # Skip locked, not_planned, claimed, WIP, or stale bounty issues
+            if _is_claimed_or_stale_issue(
+                labels,
+                title,
+                locked=bool(issue.get("locked")),
+                state_reason=str(issue.get("state_reason") or ""),
+            ):
+                continue
 
             repo_slug = self._extract_repo_slug(issue, fallback_repo=fallback_repo)
             number = issue.get("number")
@@ -940,17 +1049,17 @@ class GitHubBountyFetcher:
             combined = f"{title}\n\n{body}".strip() if (title and body) else (title or body)
 
             tags: list[str] = list(labels)
-            if repo_slug and repo_slug.lower() not in {t.lower() for t in tags}:
+            seen_tags = {t.lower() for t in tags}
+            platforms = _detect_bounty_platforms(labels, title, body)
+            for platform in platforms:
+                if platform not in seen_tags:
+                    seen_tags.add(platform)
+                    tags.append(platform)
+            if repo_slug and repo_slug.lower() not in seen_tags:
                 tags.append(repo_slug)
 
             bounty_hint = _extract_bounty_hint(labels, title, body)
-            labels_joined = " ".join(labels).lower()
-            is_crypto_hint = bool(
-                _has_crypto_hint(labels_joined)
-                or _has_crypto_hint(title)
-                or _has_crypto_hint(body[:1500])
-                or any(tok in labels_joined for tok in _BOUNTY_LABEL_TOKENS)
-            )
+            is_crypto_hint = self._is_crypto_hint_for_issue(labels, title, body, platforms)
 
             items.append(
                 ExternalItem(
