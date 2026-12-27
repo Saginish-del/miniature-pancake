@@ -51,6 +51,7 @@ from scoring import generate_draft_reply_async
 
 logger = logging.getLogger(__name__)
 
+_PRUNE_INTERVAL_SEC = 3600.0
 _MAX_TEXT_LENGTH = 400
 _MAX_COPY_TEXT_LENGTH = 256
 _SEND_INTERVAL_SEC = 0.25
@@ -419,6 +420,71 @@ def format_stats_message(
     return "\n".join(lines)
 
 
+def format_health_message(
+    sources: Sequence[ExternalSource],
+    *,
+    last_tg_scan_ts: float = 0.0,
+    last_external_scan_ts: float = 0.0,
+    now_ts: float | None = None,
+    paused: bool = False,
+    last_prune_count: int = 0,
+    active_channels_count: int = 0,
+) -> str:
+    """Format radar and external source health diagnostics as an HTML Telegram message."""
+    current = time.monotonic() if now_ts is None else now_ts
+
+    def _fmt_ago(ts: float) -> str:
+        if ts <= 0.0:
+            return "ещё не запускалось"
+        elapsed = max(0, int(current - ts))
+        if elapsed < 60:
+            return f"{elapsed}с назад"
+        if elapsed < 3600:
+            return f"{elapsed // 60}м назад"
+        hours = elapsed // 3600
+        mins = (elapsed % 3600) // 60
+        return f"{hours}ч {mins}м назад"
+
+    status_label = "⏸ На паузе" if paused else "▶️ Активен"
+    lines = [
+        "<b>🩺 Здоровье радара</b>",
+        f"<b>Режим:</b> {status_label}",
+        f"<b>TG каналов:</b> {int(active_channels_count)} | <b>Последний скан TG:</b> {_fmt_ago(last_tg_scan_ts)}",
+        f"<b>Последний скан внешних:</b> {_fmt_ago(last_external_scan_ts)}",
+        f"<b>Последняя автоочистка хешей:</b> {int(last_prune_count)} удалено",
+    ]
+
+    if not sources:
+        lines.append("")
+        lines.append("<i>Внешние источники не добавлены.</i>")
+        return "\n".join(lines)
+
+    active_sources = [src for src in sources if src.is_active]
+    failing = [src for src in active_sources if (src.last_error or "").strip()]
+    never_checked = [src for src in active_sources if not (src.last_checked_at or "").strip()]
+    healthy_count = len(active_sources) - len(failing) - len(never_checked)
+    inactive_count = len(sources) - len(active_sources)
+
+    lines.append("")
+    lines.append(
+        f"<b>Источники:</b> 🟢 {healthy_count} OK | 🔴 {len(failing)} ошибок | "
+        f"⚪️ {len(never_checked)} не проверялись | ⏸ {inactive_count} выкл"
+    )
+
+    if failing:
+        lines.append("")
+        lines.append("<b>Проблемные источники:</b>")
+        for src in failing[:15]:
+            badge = _SOURCE_LABELS.get(src.source_type, src.source_type)
+            err = _truncate_snippet(src.last_error, 140)
+            checked = _format_relative_freshness(src.last_checked_at) or "—"
+            lines.append(
+                f"• 🔴 [<b>{html.escape(badge)}</b>] <code>{html.escape(src.label or src.target)}</code> "
+                f"({checked})\n  <code>{html.escape(err)}</code>"
+            )
+    return "\n".join(lines)
+
+
 def build_lead_keyboard(lead_id: int, lead: Lead | None = None) -> InlineKeyboardMarkup:
     """Build inline action buttons for a lead card with optional 1-tap CopyTextButton."""
     normalized_id = int(lead_id)
@@ -539,6 +605,8 @@ class ScoutBot:
         self.last_tg_scan_ts: float = 0.0
         self.last_external_scan_ts: float = 0.0
         self.last_discovery_ts: float = 0.0
+        self.last_prune_ts: float = 0.0
+        self.last_prune_count: int = 0
         self._stop_event = asyncio.Event()
         self._poll_task: asyncio.Task[None] | None = None
         self.router = Router(name="scout_bot")
@@ -648,6 +716,7 @@ class ScoutBot:
         self.router.message.register(self._handle_mute, Command("mute"))
         self.router.message.register(self._handle_unmute, Command("unmute"))
         self.router.message.register(self._handle_muted, Command("muted"))
+        self.router.message.register(self._handle_health, Command("health"))
         self.router.message.register(self._handle_pause, Command("pause"))
         self.router.message.register(self._handle_resume, Command("resume"))
         self.router.callback_query.register(self._handle_lead_callback, F.data.startswith("lead:"))
@@ -688,7 +757,7 @@ class ScoutBot:
                 "/minbudget &lt;usd&gt; | /minscore &lt;0-100&gt; | /crypto [on|off]",
                 "/mute &lt;author&gt; | /unmute &lt;author&gt; | /muted",
                 "/channels | /addchannel | /delchannel | /discover",
-                "/stats | /pause | /resume",
+                "/stats | /health | /pause | /resume",
             ]
         )
         await message.answer(text, disable_web_page_preview=True)
@@ -1201,6 +1270,21 @@ class ScoutBot:
         )
         await message.answer(text, disable_web_page_preview=True)
 
+    async def _handle_health(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        sources = self.storage.list_sources(active_only=False, limit=200)
+        active_ch = self._get_active_channels()
+        text = format_health_message(
+            sources,
+            last_tg_scan_ts=self.last_tg_scan_ts,
+            last_external_scan_ts=self.last_external_scan_ts,
+            paused=self.paused,
+            last_prune_count=self.last_prune_count,
+            active_channels_count=len(active_ch),
+        )
+        await message.answer(text, disable_web_page_preview=True)
+
     async def _handle_pause(self, message: Message) -> None:
         if not self._is_admin_message(message):
             return
@@ -1433,6 +1517,21 @@ class ScoutBot:
                         except Exception:
                             logger.exception("Background channel discovery iteration failed")
 
+                if (
+                    self.last_prune_ts == 0.0
+                    or now - self.last_prune_ts >= _PRUNE_INTERVAL_SEC
+                ):
+                    self.last_prune_ts = now
+                    try:
+                        pruned = self.storage.prune_content_hashes(
+                            older_than_hours=int(self.config.content_dedup_hours)
+                        )
+                        self.last_prune_count = int(pruned)
+                        if pruned > 0:
+                            logger.info("Pruned %d stale content_hashes entries", pruned)
+                    except Exception:
+                        logger.exception("Background content_hashes pruning failed")
+
             wait_sec = max(
                 1,
                 min(
@@ -1463,6 +1562,7 @@ class ScoutBot:
             self.last_tg_scan_ts = 0.0
             self.last_external_scan_ts = 0.0
             self.last_discovery_ts = time.monotonic()
+            self.last_prune_ts = 0.0
             self._poll_task = asyncio.create_task(self._poll_loop(bot), name="scout_poll_loop")
 
         async def _on_shutdown() -> None:

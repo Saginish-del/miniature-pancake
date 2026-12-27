@@ -802,6 +802,118 @@ class TestRadarCore(unittest.TestCase):
         finally:
             storage.close()
 
+    def test_bot_health_command_and_background_prune(self):
+        from datetime import datetime, timedelta, timezone
+        from types import SimpleNamespace
+        from tg_bot import ScoutBot, format_health_message
+
+        storage = LeadStorage(":memory:")
+        try:
+            ok_src, _ = storage.save_source(
+                ExternalSource(source_type=SOURCE_REDDIT, target="forhire", label="r/forhire", is_active=True)
+            )
+            storage.update_source_check_status(ok_src.source_type, ok_src.target, error="")
+
+            err_src, _ = storage.save_source(
+                ExternalSource(source_type=SOURCE_GITHUB, target="org/repo", label="org/repo", is_active=True)
+            )
+            storage.update_source_check_status(err_src.source_type, err_src.target, error="HTTP 503 <boom>")
+
+            storage.save_source(
+                ExternalSource(source_type=SOURCE_RSS, target="https://example.com/rss", label="feed", is_active=True)
+            )
+            storage.save_source(
+                ExternalSource(source_type=SOURCE_REDDIT, target="slavelabour", label="r/slavelabour", is_active=False)
+            )
+
+            # Formatter checks counts and escapes HTML in error messages
+            formatted = format_health_message(
+                storage.list_sources(active_only=False, limit=50),
+                last_tg_scan_ts=10.0,
+                last_external_scan_ts=0.0,
+                now_ts=135.0,
+                paused=False,
+                last_prune_count=3,
+                active_channels_count=2,
+            )
+            self.assertIn("🟢 1 OK", formatted)
+            self.assertIn("🔴 1 ошибок", formatted)
+            self.assertIn("⚪️ 1 не проверялись", formatted)
+            self.assertIn("⏸ 1 выкл", formatted)
+            self.assertIn("2м назад", formatted)
+            self.assertIn("ещё не запускалось", formatted)
+            self.assertIn("3 удалено", formatted)
+            self.assertIn("HTTP 503 &lt;boom&gt;", formatted)
+
+            # Seed stale + fresh content_hashes to verify background poll loop prunes stale rows
+            stale_iso = (datetime.now(timezone.utc) - timedelta(hours=200)).isoformat()
+            fresh_iso = datetime.now(timezone.utc).isoformat()
+            with storage._conn:
+                storage._conn.execute(
+                    "INSERT INTO content_hashes (content_hash, chat_id, message_id, created_at) VALUES (?, ?, ?, ?)",
+                    ("stale_hash", "ch", 1, stale_iso),
+                )
+                storage._conn.execute(
+                    "INSERT INTO content_hashes (content_hash, chat_id, message_id, created_at) VALUES (?, ?, ?, ?)",
+                    ("fresh_hash", "ch", 2, fresh_iso),
+                )
+
+            cfg = BotConfig(
+                tg_api_id=1,
+                tg_api_hash="hash",
+                tg_session_name="s",
+                bot_token="tok",
+                admin_chat_id=42,
+                telegram_enabled=False,
+                reddit_enabled=False,
+                github_enabled=False,
+                rss_enabled=False,
+                discovery_enabled=False,
+                content_dedup_hours=72,
+            )
+            bot = ScoutBot(cfg, storage, SimpleNamespace(get_active_channels=lambda: ["itmankz"]))
+
+            async def _run_one_iteration():
+                task = asyncio.create_task(bot._poll_loop(SimpleNamespace()))
+                await asyncio.sleep(0.05)
+                bot._stop_event.set()
+                await task
+
+            asyncio.run(_run_one_iteration())
+            self.assertEqual(bot.last_prune_count, 1)
+            remaining = {
+                row["content_hash"]
+                for row in storage._conn.execute("SELECT content_hash FROM content_hashes").fetchall()
+            }
+            self.assertEqual(remaining, {"fresh_hash"})
+
+            sent_texts: list[str] = []
+
+            async def _fake_answer(text, **kwargs):
+                sent_texts.append(text)
+
+            def _make_msg(text: str, chat_id: int = 42):
+                return SimpleNamespace(
+                    text=text,
+                    chat=SimpleNamespace(id=chat_id),
+                    from_user=SimpleNamespace(id=chat_id),
+                    bot=SimpleNamespace(),
+                    answer=_fake_answer,
+                )
+
+            # Non-admin ignored
+            asyncio.run(bot._handle_health(_make_msg("/health", chat_id=999)))
+            self.assertEqual(sent_texts, [])
+
+            # Admin receives health summary including last prune count
+            asyncio.run(bot._handle_health(_make_msg("/health")))
+            self.assertEqual(len(sent_texts), 1)
+            self.assertIn("Здоровье радара", sent_texts[0])
+            self.assertIn("1 удалено", sent_texts[0])
+            self.assertIn("org/repo", sent_texts[0])
+        finally:
+            storage.close()
+
 
 if __name__ == "__main__":
     unittest.main()
