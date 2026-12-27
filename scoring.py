@@ -200,7 +200,8 @@ _CURRENCY_UNIT = (
     r"|(?<!\w)[кk](?![а-яёa-z]))"
 )
 
-_AMOUNT = r"\d[\d\s.,\u00a0]{0,14}(?:[кk](?![а-яёa-z]))?"
+_NUM_CORE = r"\d+(?:[ \u00a0]\d{3})*(?:[.,]\d+)?|\d+(?:[.,]\d+)*"
+_AMOUNT = rf"(?:{_NUM_CORE})(?:[кk](?![а-яёa-z]))?"
 
 _BUDGET_PATTERNS: tuple[re.Pattern[str], ...] = (
     # English symbol range: $50-$100, $15 - $30/hr, €100-€200, £50-£120
@@ -287,7 +288,7 @@ _USD_UNIT_TOKEN = (
     r"(?:usdt|usdc|busd|usd|eur|gbp|btc|eth|sol|ltc|xmr|ton|trx|"
     r"руб(?:лей|ля|ль|л)?\.?|₽|тенге|₸|kzt|тг)"
 )
-_USD_NUM = r"\d[\d\s.,]{0,14}(?:[кk](?![a-zа-яё]))?"
+_USD_NUM = rf"(?:{_NUM_CORE})(?:[кk](?![a-zа-яё]))?"
 
 _USD_RANGE_SYMBOL_RE = re.compile(
     rf"(?P<sym>[\$€£₸])\s*(?P<a1>{_USD_NUM})\s*(?:[-–—]|to)\s*(?:[\$€£₸]\s*)?(?P<a2>{_USD_NUM})(?P<hr>{_HOURLY_SUFFIX})",
@@ -297,8 +298,24 @@ _USD_RANGE_UNIT_RE = re.compile(
     rf"(?P<a1>{_USD_NUM})\s*(?:[-–—]|to|до)\s*(?P<a2>{_USD_NUM})\s*(?P<unit>{_USD_UNIT_TOKEN})(?P<hr>{_HOURLY_SUFFIX})",
     re.IGNORECASE,
 )
+_USD_RANGE_LEADING_CODE_RE = re.compile(
+    rf"(?<![a-zA-Z0-9_])(?P<unit>usdt|usdc|busd|usd|eur|gbp|kzt)\s*(?P<a1>{_USD_NUM})\s*(?:[-–—]|to)\s*(?:(?:usdt|usdc|busd|usd|eur|gbp|kzt)\s*)?(?P<a2>{_USD_NUM})(?P<hr>{_HOURLY_SUFFIX})",
+    re.IGNORECASE,
+)
+_USD_RANGE_TYSH_RE = re.compile(
+    rf"(?P<a1>{_USD_NUM})\s*(?:[-–—]|to|до)\s*(?P<a2>{_USD_NUM})\s*тыс(?:яч[аи]?)?\.?(?:\s*(?P<unit>руб(?:лей|ля|ль|л)?\.?|₽|р\.?|тенге|₸|kzt|тг))?",
+    re.IGNORECASE,
+)
+_USD_SINGLE_TYSH_RE = re.compile(
+    rf"(?P<amt>{_USD_NUM})\s*тыс(?:яч[аи]?)?\.?(?:\s*(?P<unit>руб(?:лей|ля|ль|л)?\.?|₽|р\.?|тенге|₸|kzt|тг))?",
+    re.IGNORECASE,
+)
 _USD_SINGLE_SYMBOL_RE = re.compile(
     rf"(?<![a-zA-Z0-9_])(?P<sym>[\$€£₸])\s*(?P<amt>{_USD_NUM})(?P<hr>{_HOURLY_SUFFIX})",
+    re.IGNORECASE,
+)
+_USD_SINGLE_LEADING_CODE_RE = re.compile(
+    rf"(?<![a-zA-Z0-9_])(?P<unit>usdt|usdc|busd|usd|eur|gbp|kzt)\s*(?P<amt>{_USD_NUM})(?P<hr>{_HOURLY_SUFFIX})",
     re.IGNORECASE,
 )
 _USD_SINGLE_UNIT_RE = re.compile(
@@ -307,6 +324,14 @@ _USD_SINGLE_UNIT_RE = re.compile(
 )
 _USD_TRAILING_SYMBOL_RE = re.compile(
     rf"(?P<amt>{_USD_NUM})\s*(?P<sym>[\$€£₸])(?P<hr>{_HOURLY_SUFFIX})",
+    re.IGNORECASE,
+)
+_USD_SATS_RANGE_RE = re.compile(
+    rf"(?P<a1>{_USD_NUM})\s*(?:[-–—]|to)\s*(?P<a2>{_USD_NUM})\s*(?:sats|satoshi\w*)\b",
+    re.IGNORECASE,
+)
+_USD_SATS_SINGLE_RE = re.compile(
+    rf"(?P<amt>{_USD_NUM})\s*(?:sats|satoshi\w*)\b",
     re.IGNORECASE,
 )
 
@@ -367,6 +392,51 @@ def _match_is_hourly(text: str, match_end: int, hr_group: str) -> bool:
     return bool(_HOURLY_CHECK_RE.match(tail.lstrip()))
 
 
+def _extract_leading_code_range_usd(text: str) -> tuple[float | None, bool]:
+    m = _USD_RANGE_LEADING_CODE_RE.search(text)
+    if not m:
+        return (None, False)
+    rate = _unit_rate(m.group("unit"))
+    v1 = _parse_amount_value(m.group("a1"))
+    v2 = _parse_amount_value(m.group("a2"))
+    if rate and v1 is not None and v2 is not None:
+        return (round(max(v1, v2) * rate, 2), _match_is_hourly(text, m.end(), m.group("hr") or ""))
+    return (None, False)
+
+
+def _extract_tysh_usd(text: str) -> tuple[float | None, bool]:
+    m = _USD_RANGE_TYSH_RE.search(text)
+    if m:
+        rate = _unit_rate(m.group("unit") or "руб")
+        v1 = _parse_amount_value(m.group("a1"))
+        v2 = _parse_amount_value(m.group("a2"))
+        if rate and v1 is not None and v2 is not None:
+            return (round(max(v1, v2) * 1000.0 * rate, 2), _match_is_hourly(text, m.end(), ""))
+    m = _USD_SINGLE_TYSH_RE.search(text)
+    if m:
+        rate = _unit_rate(m.group("unit") or "руб")
+        val = _parse_amount_value(m.group("amt"))
+        if rate and val is not None:
+            return (round(val * 1000.0 * rate, 2), _match_is_hourly(text, m.end(), ""))
+    return (None, False)
+
+
+def _extract_sats_usd(text: str) -> tuple[float | None, bool]:
+    sats_rate = _UNIT_TO_USD["btc"] / 100_000_000.0
+    m = _USD_SATS_RANGE_RE.search(text)
+    if m:
+        v1 = _parse_amount_value(m.group("a1"))
+        v2 = _parse_amount_value(m.group("a2"))
+        if v1 is not None and v2 is not None:
+            return (round(max(v1, v2) * sats_rate, 2), _match_is_hourly(text, m.end(), ""))
+    m = _USD_SATS_SINGLE_RE.search(text)
+    if m:
+        val = _parse_amount_value(m.group("amt"))
+        if val is not None:
+            return (round(val * sats_rate, 2), _match_is_hourly(text, m.end(), ""))
+    return (None, False)
+
+
 def extract_budget_usd(text: str) -> tuple[float | None, bool]:
     """Extract a numeric budget estimate in USD and whether it is an hourly rate.
 
@@ -399,7 +469,22 @@ def extract_budget_usd(text: str) -> tuple[float | None, bool]:
             is_hourly = _match_is_hourly(normalized, m.end(), m.group("hr") or "")
             return (usd, is_hourly)
 
-    # 3. Single amount with leading symbol ($150, $1.5k, €100, £100)
+    # 3. Ranges with leading currency code (USDT 100-200, USD 50 to 150)
+    usd_val, is_hourly = _extract_leading_code_range_usd(normalized)
+    if usd_val is not None:
+        return (usd_val, is_hourly)
+
+    # 4. Russian "тыс." / "тысяч" shorthand (30-50 тыс руб, 20 тыс)
+    usd_val, is_hourly = _extract_tysh_usd(normalized)
+    if usd_val is not None:
+        return (usd_val, is_hourly)
+
+    # 5. Satoshis (100000 sats, 50k-100k sats)
+    usd_val, is_hourly = _extract_sats_usd(normalized)
+    if usd_val is not None:
+        return (usd_val, is_hourly)
+
+    # 6. Single amount with leading symbol ($150, $1.5k, €100, £100)
     m = _USD_SINGLE_SYMBOL_RE.search(normalized)
     if m:
         rate = _unit_rate(m.group("sym"))
@@ -409,7 +494,7 @@ def extract_budget_usd(text: str) -> tuple[float | None, bool]:
             is_hourly = _match_is_hourly(normalized, m.end(), m.group("hr") or "")
             return (usd, is_hourly)
 
-    # 4. Single amount with trailing unit (200 USD, 150 USDT, 50k руб, 0.005 BTC)
+    # 7. Single amount with trailing unit (200 USD, 150 USDT, 50k руб, 0.005 BTC)
     m = _USD_SINGLE_UNIT_RE.search(normalized)
     if m:
         rate = _unit_rate(m.group("unit"))
@@ -419,7 +504,17 @@ def extract_budget_usd(text: str) -> tuple[float | None, bool]:
             is_hourly = _match_is_hourly(normalized, m.end(), m.group("hr") or "")
             return (usd, is_hourly)
 
-    # 5. Single amount with trailing symbol (150$, 100€, 100£)
+    # 8. Single amount with leading currency code (USD 200, USDT 150, EUR 100)
+    m = _USD_SINGLE_LEADING_CODE_RE.search(normalized)
+    if m:
+        rate = _unit_rate(m.group("unit"))
+        val = _parse_amount_value(m.group("amt"))
+        if rate and val is not None:
+            usd = round(val * rate, 2)
+            is_hourly = _match_is_hourly(normalized, m.end(), m.group("hr") or "")
+            return (usd, is_hourly)
+
+    # 9. Single amount with trailing symbol (150$, 100€, 100£)
     m = _USD_TRAILING_SYMBOL_RE.search(normalized)
     if m:
         rate = _unit_rate(m.group("sym"))

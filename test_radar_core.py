@@ -444,6 +444,31 @@ class TestRadarCore(unittest.TestCase):
         self.assertEqual(usd, 100.0)
         self.assertTrue(hourly)
 
+        # Leading currency code & ranges
+        usd_code, h_code = extract_budget_usd("Pay: USDT 150-300")
+        self.assertEqual(usd_code, 300.0)
+        self.assertFalse(h_code)
+
+        usd_single_code, h_single_code = extract_budget_usd("Rate USD 25/hr")
+        self.assertEqual(usd_single_code, 25.0)
+        self.assertTrue(h_single_code)
+
+        # Space-separated trailing number must not merge into budget amount
+        usd_sep, _ = extract_budget_usd("Need bot, budget 500 USDT 2 days deadline")
+        self.assertEqual(usd_sep, 500.0)
+
+        # Russian 'тыс' shorthand
+        usd_tysh, _ = extract_budget_usd("Бюджет 30-45 тыс руб")
+        self.assertEqual(usd_tysh, 500.0)
+
+        # Satoshis
+        usd_sats, _ = extract_budget_usd("Bounty: 100k sats")
+        self.assertEqual(usd_sats, 80.0)
+
+        # KZT spaced thousands
+        usd_kzt, _ = extract_budget_usd("Оплата 150 000 тенге")
+        self.assertEqual(usd_kzt, 300.0)
+
         lang_ru = detect_lead_language("Нужен разработчик на Python")
         self.assertEqual(lang_ru, "ru")
         lang_en = detect_lead_language("Need python dev for api", source_type=SOURCE_REDDIT)
