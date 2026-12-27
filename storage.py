@@ -534,6 +534,60 @@ class LeadStorage:
         ).fetchall()
         return [_row_to_lead(row) for row in rows]
 
+    def search_leads(
+        self,
+        query: str,
+        *,
+        status: LeadStatus | None = None,
+        source_type: SourceType | None = None,
+        crypto_only: bool = False,
+        limit: int = 10,
+    ) -> list[Lead]:
+        """Search saved leads case-insensitively (Unicode-safe) across key fields."""
+        tokens = [tok.casefold() for tok in (query or "").split() if tok.strip()]
+        lim = max(0, int(limit))
+        if not tokens or lim == 0:
+            return []
+
+        clauses: list[str] = []
+        params: list[object] = []
+        if status is not None:
+            _validate_status(status)
+            clauses.append("status = ?")
+            params.append(status)
+        if source_type is not None:
+            stype = _validate_source_type(source_type)
+            clauses.append("source_type = ?")
+            params.append(stype)
+        if crypto_only:
+            clauses.append("is_crypto_payment = 1")
+        where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+
+        results: list[Lead] = []
+        cursor = self._conn.execute(
+            f"SELECT * FROM leads{where_sql} ORDER BY id DESC",
+            tuple(params),
+        )
+        for row in cursor:
+            haystack = " ".join(
+                (
+                    str(row["title"] or ""),
+                    str(row["text"] or ""),
+                    str(row["stack_json"] or ""),
+                    str(row["category"] or ""),
+                    str(row["chat_title"] or ""),
+                    str(row["source_key"] or ""),
+                    str(row["author"] or ""),
+                    str(row["contact"] or ""),
+                    str(row["budget"] or ""),
+                )
+            ).casefold()
+            if all(tok in haystack for tok in tokens):
+                results.append(_row_to_lead(row))
+                if len(results) >= lim:
+                    break
+        return results
+
     def get_stats(self) -> StorageStats:
         """Return aggregated lead counts by status, source type, and payment type."""
         status_rows = self._conn.execute(

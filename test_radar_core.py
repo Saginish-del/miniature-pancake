@@ -23,6 +23,8 @@ from contracts import (
     SOURCE_REDDIT,
     SOURCE_RSS,
     SOURCE_TELEGRAM,
+    STATUS_APPLIED,
+    STATUS_NEW,
     compute_canonical_text_hash,
     compute_token_jaccard,
     extract_dedup_fingerprint,
@@ -659,6 +661,146 @@ class TestRadarCore(unittest.TestCase):
         # Valid order acceptance
         ok, reason = prefilter_post("Need python developer to build custom telegram bot @client_user. Budget $300")
         self.assertTrue(ok)
+
+    def test_search_leads_unicode_and_filters(self):
+        storage = LeadStorage(":memory:")
+        try:
+            storage.save_lead(
+                Lead(
+                    chat_id="py_jobs",
+                    message_id=101,
+                    title="Парсер маркетплейса",
+                    text="Нужен Python-разработчик для создания парсера Wildberries",
+                    stack=["python", "playwright"],
+                    category="parser",
+                    status=STATUS_NEW,
+                    source_type=SOURCE_TELEGRAM,
+                    is_crypto_payment=False,
+                    budget="500 USD",
+                )
+            )
+            storage.save_lead(
+                Lead(
+                    chat_id="r_forhire",
+                    message_id=102,
+                    title="Go Telegram Bot",
+                    text="Build an async bot in Go, pay 400 USDT",
+                    stack=["go", "telegram"],
+                    category="telegram-bot",
+                    status=STATUS_APPLIED,
+                    source_type=SOURCE_REDDIT,
+                    source_key="reddit:forhire",
+                    author="reddit:alice",
+                    is_crypto_payment=True,
+                    budget="400 USDT",
+                )
+            )
+            storage.save_lead(
+                Lead(
+                    chat_id="org/repo",
+                    message_id=103,
+                    title="Fix scraper timeout",
+                    text="Bounty to fix Python scraper bug",
+                    stack=["python"],
+                    category="bugfix",
+                    status=STATUS_NEW,
+                    source_type=SOURCE_GITHUB,
+                    external_id="org/repo#103",
+                    is_crypto_payment=True,
+                    budget="$250",
+                )
+            )
+
+            # Unicode case-insensitive multi-token search
+            res_ru = storage.search_leads("ПАРСЕР wildberries")
+            self.assertEqual([lead.message_id for lead in res_ru], [101])
+
+            # Search across stack/title/text with crypto filter
+            res_crypto = storage.search_leads("python", crypto_only=True)
+            self.assertEqual([lead.message_id for lead in res_crypto], [103])
+
+            # Status and source filters
+            res_reddit = storage.search_leads("bot", status=STATUS_APPLIED, source_type=SOURCE_REDDIT)
+            self.assertEqual([lead.message_id for lead in res_reddit], [102])
+
+            # Empty query or zero limit
+            self.assertEqual(storage.search_leads("   "), [])
+            self.assertEqual(storage.search_leads("python", limit=0), [])
+            # Cross-field AND match (category + text) and non-matching AND
+            self.assertEqual([lead.message_id for lead in storage.search_leads("parser wildberries")], [101])
+            self.assertEqual(storage.search_leads("go wildberries"), [])
+        finally:
+            storage.close()
+
+    def test_bot_search_command(self):
+        from types import SimpleNamespace
+        from tg_bot import ScoutBot
+
+        storage = LeadStorage(":memory:")
+        try:
+            storage.save_lead(
+                Lead(
+                    chat_id="py_jobs",
+                    message_id=201,
+                    title="Telegram Bot на Python",
+                    text="Ищу разработчика для бота с оплатой 300 USDT",
+                    stack=["python", "aiogram"],
+                    is_crypto_payment=True,
+                    budget="300 USDT",
+                )
+            )
+            cfg = BotConfig(
+                tg_api_id=1,
+                tg_api_hash="hash",
+                tg_session_name="s",
+                bot_token="tok",
+                admin_chat_id=42,
+            )
+            bot = ScoutBot(cfg, storage, SimpleNamespace())
+
+            sent_texts: list[str] = []
+            sent_leads: list[Lead] = []
+
+            async def _fake_answer(text, **kwargs):
+                sent_texts.append(text)
+
+            async def _fake_send_new_leads(_bot, leads):
+                sent_leads.extend(leads)
+                return len(leads)
+
+            bot.send_new_leads = _fake_send_new_leads  # type: ignore[method-assign]
+
+            def _make_msg(text: str, chat_id: int = 42):
+                return SimpleNamespace(
+                    text=text,
+                    chat=SimpleNamespace(id=chat_id),
+                    from_user=SimpleNamespace(id=chat_id),
+                    bot=SimpleNamespace(),
+                    answer=_fake_answer,
+                )
+
+            # Empty arg shows usage hint
+            asyncio.run(bot._handle_search(_make_msg("/search")))
+            self.assertIn("/search python bot", sent_texts[-1])
+
+            # Non-admin ignored
+            sent_texts.clear()
+            asyncio.run(bot._handle_search(_make_msg("/search python", chat_id=999)))
+            self.assertEqual(sent_texts, [])
+
+            # Matching search
+            asyncio.run(bot._handle_search(_make_msg("/search БОТА python")))
+            self.assertEqual(len(sent_leads), 1)
+            self.assertEqual(sent_leads[0].message_id, 201)
+            self.assertIn("1", sent_texts[-1])
+
+            # No matches (HTML escaped)
+            sent_leads.clear()
+            asyncio.run(bot._handle_search(_make_msg("/search <nope>")))
+            self.assertEqual(sent_leads, [])
+            self.assertIn("&lt;nope&gt;", sent_texts[-1])
+        finally:
+            storage.close()
 
 
 if __name__ == "__main__":

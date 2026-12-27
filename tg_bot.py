@@ -644,6 +644,7 @@ class ScoutBot:
         self.router.message.register(self._handle_minscore, Command("minscore"))
         self.router.message.register(self._handle_crypto, Command("crypto"))
         self.router.message.register(self._handle_leads, Command("leads"))
+        self.router.message.register(self._handle_search, Command("search"))
         self.router.message.register(self._handle_mute, Command("mute"))
         self.router.message.register(self._handle_unmute, Command("unmute"))
         self.router.message.register(self._handle_muted, Command("muted"))
@@ -678,6 +679,7 @@ class ScoutBot:
                 "<b>Команды:</b>",
                 "/scan [all|tg|reddit|github|rss] — запустить сканирование",
                 "/leads [new|applied|crypto|tg|reddit|github|rss] — последние 5 лидов",
+                "/search &lt;query&gt; — поиск по сохранённым лидам",
                 "/sources — внешние источники (Reddit/GitHub/RSS)",
                 "/addsource &lt;reddit|github|rss&gt; &lt;target&gt; [label] — добавить источник",
                 "/delsource &lt;id|target&gt; — удалить источник",
@@ -1106,6 +1108,29 @@ class ScoutBot:
             await message.answer("ℹ️ Подходящих лидов пока нет.")
             return
 
+        if message.bot is not None:
+            await self.send_new_leads(message.bot, leads)
+
+    async def _handle_search(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        query = _extract_command_arg(message.text)
+        if not query:
+            await message.answer(
+                "Укажите запрос для поиска.\n"
+                "Пример: <code>/search python bot</code>"
+            )
+            return
+
+        leads = self.storage.search_leads(query, limit=5)
+        escaped_query = html.escape(query)
+        if not leads:
+            await message.answer(f"🔎 По запросу <code>{escaped_query}</code> ничего не найдено.")
+            return
+
+        await message.answer(
+            f"🔎 Найдено по запросу <code>{escaped_query}</code>: <b>{len(leads)}</b>"
+        )
         if message.bot is not None:
             await self.send_new_leads(message.bot, leads)
 
