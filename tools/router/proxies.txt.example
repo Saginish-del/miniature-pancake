@@ -1,0 +1,4 @@
+# Optional: one proxy URL per line (NEVER commit real proxies.txt!)
+# Supported schemes: http://, https://, socks5://, socks5h://
+# Copy this file to proxies.txt if you need proxies:
+# socks5://user:pass@127.0.0.1:1080

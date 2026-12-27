@@ -1,0 +1,8 @@
+# Каналы с низкой плотностью проектных заказов (1/10 по последним 10 постам)
+# Вынесены из skipped.txt для периодического мониторинга.
+
+@digitaltender — strict_audit_dropped: 1/10 — 8 из 10 постов SMM/дизайн/копирайтинг/UGC/маркетинг, 1 пустой; только 1 заказ на лендинг
+@FreelancehuntProjects — strict_audit_dropped: 1/10 — 9 из 10 последних постов не-разработка (SMM, видеомонтаж, иконки, CAD, директ-менеджер); только 1 dev-заказ (Stripe + TWINT)
+@FreeVacanciesIT — strict_audit_dropped: 1/10 — 6 из 10 пустых постов, остальное долгосрочные контракты/гибрид от 2–6 мес.
+@FreeWorkFeed — strict_audit_dropped: 1/10 — SMM, Reels, UX-редактор, саппорт; 1 MODX (проектная?), 1 Frontend React 5/2
+@WebWorkerr — strict_audit_dropped: 1/10 — преобладают фуллтайм 5/2, спам-рассылка и реклама (только 1 проектный пост по ИИ-автоматизации)

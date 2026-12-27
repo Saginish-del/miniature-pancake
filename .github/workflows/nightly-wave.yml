@@ -1,0 +1,164 @@
+name: Nightly Wave
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_rounds:
+        description: 'Максимум раундов (по умолчанию 1000 — крутит до исчерпания квот/таймаута)'
+        required: false
+        default: '1000'
+      focus:
+        description: 'Опциональный фокус на этот прогон (пусто = агент сам выбирает из NIGHTLY_TASK.md)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  run-wave:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/router/go.mod
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Restore router secrets (excluded from git)
+        env:
+          ROUTER_KEYS: ${{ secrets.ROUTER_KEYS }}
+          ROUTER_PROXIES: ${{ secrets.ROUTER_PROXIES }}
+        run: |
+          if [ -z "$ROUTER_KEYS" ]; then
+            echo "::error::GitHub secret ROUTER_KEYS is empty. Add your Gemini API keys (one per line) to repository secrets."
+            exit 1
+          fi
+          cat <<'EOF' >> .git/info/exclude
+          tools/router/keys.txt
+          tools/router/proxies.txt
+          tools/router/gemini-router
+          tools/router/router.log
+          .env
+          *.db
+          *.session
+          EOF
+          printf "%s\n" "$ROUTER_KEYS" > tools/router/keys.txt
+          if [ -n "$ROUTER_PROXIES" ]; then
+            printf "%s\n" "$ROUTER_PROXIES" > tools/router/proxies.txt
+          else
+            : > tools/router/proxies.txt
+          fi
+
+      - name: Build and start gemini-router
+        run: |
+          cd tools/router
+          go build -o gemini-router .
+          setsid ./gemini-router > router.log 2>&1 < /dev/null &
+          for i in $(seq 1 15); do
+            if curl -sf http://127.0.0.1:4000/api/routing >/dev/null; then
+              echo "gemini-router is up on 127.0.0.1:4000"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::gemini-router failed to start"
+          tail -n 50 router.log || true
+          exit 1
+
+      - name: Baseline sanity check
+        run: |
+          python -m py_compile contracts.py storage.py external_sources.py scoring.py llm_filter.py scout_service.py tg_bot.py run_bot.py
+          pytest -q
+
+      - name: Grind autonomous optimization rounds
+        env:
+          MAX_ROUNDS: ${{ inputs.max_rounds || '1000' }}
+          FOCUS_HINT: ${{ inputs.focus || '' }}
+        run: |
+          npm install -g opencode-ai
+          git config user.name "nightly-bot"
+          git config user.email "bot@users.noreply.github.com"
+
+          BRANCH="nightly/$(date +%Y-%m-%d-%H%M)"
+          git checkout -b "$BRANCH"
+
+          empty_rounds=0
+          max_empty_rounds=3
+
+          for round in $(seq 1 "$MAX_ROUNDS"); do
+            echo "========================================"
+            echo "=== ROUND $round / $MAX_ROUNDS ==="
+            echo "========================================"
+
+            if ! curl -sf http://127.0.0.1:4000/api/routing >/dev/null; then
+              echo "gemini-router недоступен — останавливаю цикл."
+              break
+            fi
+
+            PROMPT="Раунд $round. Прочитай NIGHTLY_TASK.md, tools/swarm/ORCHESTRATOR_RULES.md и git log -n 15 --oneline. Спроектируй и реализуй ОДНО конкретное улучшение, фикс или новую полезную фичу (используя сабагентов через python3 tools/swarm/swarm.py). Доведи py_compile и pytest -q до 100% зелёного результата."
+            if [ -n "$FOCUS_HINT" ]; then
+              PROMPT="$PROMPT Дополнительный фокус на этот запуск: $FOCUS_HINT"
+            fi
+
+            timeout 18m opencode run "$PROMPT" || echo "opencode завершился с кодом $? на раунде $round"
+
+            # Гарантируем, что секреты никогда не попадут в git
+            rm -f /tmp/nightly_wave*.json
+
+            if [ -z "$(git status --porcelain)" ]; then
+              empty_rounds=$((empty_rounds + 1))
+              echo "Раунд $round: изменений нет ($empty_rounds/$max_empty_rounds)."
+              if [ "$empty_rounds" -ge "$max_empty_rounds" ]; then
+                echo "Достигнут лимит пустых раундов подряд (вероятно исчерпаны квоты API) — стоп."
+                break
+              fi
+              sleep 15
+              continue
+            fi
+
+            empty_rounds=0
+
+            VERIFY_OK=1
+            python -m py_compile contracts.py storage.py external_sources.py scoring.py llm_filter.py scout_service.py tg_bot.py run_bot.py || VERIFY_OK=0
+            if [ "$VERIFY_OK" -eq 1 ]; then
+              pytest -q || VERIFY_OK=0
+            fi
+            if [ "$VERIFY_OK" -eq 1 ] && git status --porcelain | grep -qE '(^| )tools/router/'; then
+              (cd tools/router && go test ./...) || VERIFY_OK=0
+            fi
+
+            if [ "$VERIFY_OK" -eq 1 ]; then
+              git add -A
+              # Двойная страховка от случайного попадания секретов в индекс
+              git reset -q HEAD -- .env tools/router/keys.txt tools/router/proxies.txt tools/router/gemini-router tools/router/router.log 2>/dev/null || true
+              if [ -n "$(git diff --cached --name-only)" ]; then
+                git commit -m "chore: nightly optimization round $round"
+                git push -u origin "$BRANCH"
+                echo "Раунд $round: закоммичено и запушено в $BRANCH."
+              else
+                echo "Раунд $round: после очистки индекса коммитить нечего."
+              fi
+            else
+              echo "Раунд $round сломал сборку/тесты — откат."
+              git reset --hard
+              git clean -fd
+            fi
+          done

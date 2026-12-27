@@ -1,0 +1,56 @@
+# === Secrets & Environment (NEVER commit!) ===
+.env
+.env.*
+!.env.example
+keys.txt
+proxies.txt
+!keys.txt.example
+!proxies.txt.example
+
+# === Telegram MTProto Session Files (full account access — NEVER commit!) ===
+*.session
+*.session-journal
+*.session-wal
+*.session-shm
+
+# === Local Databases & Backups ===
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.bak
+
+# === Router Binaries & Logs ===
+gemini-router
+gemini-router.new
+gemini-router.exe
+router.log
+
+# === Scraped Message Dumps, Audits & Local Caches ===
+_*.json
+chats_audit.json
+chats_candidates.json
+fresh_orders.json
+hashtag_found_channels.json
+recommended_channels.json
+search_found_channels.json
+
+# === Python / Virtualenv / Test Caches / Logs ===
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.log
+*.tmp
+
+# === OS / Editor Artifacts ===
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
