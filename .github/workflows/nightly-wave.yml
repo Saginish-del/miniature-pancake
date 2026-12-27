@@ -126,27 +126,15 @@ jobs:
               PROGRESS_TAIL="$(tail -n 40 AGENT_PROGRESS.md)"
             fi
 
-            PROMPT="Раунд $round. НЕ трать ходы на git log, git status и glob — актуальный контекст уже дан ниже.
-
-Последние коммиты:
-$RECENT_LOG
-
-Файлы репозитория:
-$FILES_LIST"
-
+            PROMPT="Раунд $round. НЕ трать ходы на git log, git status и glob — актуальный контекст уже дан ниже."
+            PROMPT+=$'\n\nПоследние коммиты:\n'"$RECENT_LOG"
+            PROMPT+=$'\n\nФайлы репозитория:\n'"$FILES_LIST"
             if [ -n "$PROGRESS_TAIL" ]; then
-              PROMPT="$PROMPT
-
-Последний прогресс (AGENT_PROGRESS.md):
-$PROGRESS_TAIL"
+              PROMPT+=$'\n\nПоследний прогресс (AGENT_PROGRESS.md):\n'"$PROGRESS_TAIL"
             fi
-
-            PROMPT="$PROMPT
-
-Задача: открой только NIGHTLY_TASK.md, tools/swarm/ORCHESTRATOR_RULES.md (целиком, без offset) и нужный целевой файл. Спроектируй и реализуй ОДНО конкретное улучшение, фикс или фичу (используя python3 tools/swarm/swarm.py или прямые правки, если задача точечная). Не затягивай разведку — переходи к правкам сразу. Доведи py_compile и pytest -q до 100% зелёного результата и завершись."
-
+            PROMPT+=$'\n\nЗадача: открой только NIGHTLY_TASK.md, tools/swarm/ORCHESTRATOR_RULES.md (целиком, без offset) и нужный целевой файл. Спроектируй и реализуй ОДНО конкретное улучшение, фикс или фичу (используя python3 tools/swarm/swarm.py или прямые правки, если задача точечная). Не затягивай разведку — переходи к правкам сразу. Доведи py_compile и pytest -q до 100% зелёного результата и завершись.'
             if [ -n "$FOCUS_HINT" ]; then
-              PROMPT="$PROMPT Дополнительный фокус на этот запуск: $FOCUS_HINT"
+              PROMPT+=$'\nДополнительный фокус на этот запуск: '"$FOCUS_HINT"
             fi
 
             START_TS=$(date +%s)
@@ -158,7 +146,7 @@ $PROGRESS_TAIL"
             echo "opencode завершился с кодом $RC за ${ELAPSED}s на раунде $round"
 
             if [ "$RC" -eq 124 ]; then
-              echo "⚠️ Раунд $round убит по таймауту ($ROUND_TIMEOUT)."
+              echo "Раунд $round убит по таймауту ($ROUND_TIMEOUT)."
             fi
 
             # Гарантируем, что секреты никогда не попадут в git
@@ -172,7 +160,7 @@ $PROGRESS_TAIL"
               empty_rounds=$((empty_rounds + 1))
               echo "Раунд $round: изменений нет ($empty_rounds/$max_empty_rounds)."
               if [ "$empty_rounds" -ge "$max_empty_rounds" ]; then
-                echo "Достигнут лимит пустых раундов подряд — стоп (смотри router.log выше: таймаут модели или квоты API)."
+                echo "Достигнут лимит пустых раундов подряд — стоп (смотри router.log выше)."
                 break
               fi
               sleep 15
@@ -192,7 +180,6 @@ $PROGRESS_TAIL"
 
             if [ "$VERIFY_OK" -eq 1 ]; then
               git add -A
-              # Двойная страховка от случайного попадания секретов в индекс
               git reset -q HEAD -- .env tools/router/keys.txt tools/router/proxies.txt tools/router/gemini-router tools/router/router.log 2>/dev/null || true
               if [ -n "$(git diff --cached --name-only)" ]; then
                 git commit -m "chore: nightly optimization round $round"
