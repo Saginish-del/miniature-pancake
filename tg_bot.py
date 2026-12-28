@@ -35,7 +35,9 @@ from contracts import (
     SOURCE_GITHUB,
     SOURCE_REDDIT,
     SOURCE_RSS,
+    SOURCE_SUPERTEAM,
     SOURCE_TELEGRAM,
+    SOURCE_TG_WEB,
     STATUS_APPLIED,
     STATUS_NEW,
     STATUS_SKIPPED,
@@ -54,7 +56,7 @@ logger = logging.getLogger(__name__)
 _MAX_TEXT_LENGTH = 400
 _MAX_COPY_TEXT_LENGTH = 256
 _SEND_INTERVAL_SEC = 0.25
-_VALID_LEAD_ACTIONS = frozenset({"draft", "redraft", "apply", "skip", "mute"})
+_VALID_LEAD_ACTIONS = frozenset({"draft", "redraft", "apply", "skip", "mute", "ipdocs"})
 _STATUS_LABELS = {
     STATUS_NEW: "🆕 Новый",
     STATUS_APPLIED: "✅ В работе",
@@ -62,16 +64,22 @@ _STATUS_LABELS = {
 }
 _SOURCE_LABELS = {
     SOURCE_TELEGRAM: "Telegram",
+    SOURCE_TG_WEB: "TG Web",
     SOURCE_REDDIT: "Reddit",
     SOURCE_GITHUB: "GitHub",
+    SOURCE_SUPERTEAM: "Superteam",
     SOURCE_RSS: "RSS",
 }
 _SOURCE_ALIASES: dict[str, SourceType] = {
     "tg": SOURCE_TELEGRAM,
     "telegram": SOURCE_TELEGRAM,
+    "tgweb": SOURCE_TG_WEB,
+    "tg_web": SOURCE_TG_WEB,
     "reddit": SOURCE_REDDIT,
     "github": SOURCE_GITHUB,
     "gh": SOURCE_GITHUB,
+    "superteam": SOURCE_SUPERTEAM,
+    "st": SOURCE_SUPERTEAM,
     "rss": SOURCE_RSS,
 }
 
@@ -168,6 +176,17 @@ def _format_source_header(lead: Lead) -> str:
         if repo.lower().startswith("github:"):
             repo = repo[7:]
         return f"🐙 GitHub Bounty · {html.escape(repo or 'github')}"
+    if stype == SOURCE_SUPERTEAM:
+        title = (lead.chat_title or lead.source_key or "Superteam Earn").strip()
+        return f"⚡ Superteam Earn · {html.escape(title)}"
+    if stype == SOURCE_TG_WEB:
+        ch = (lead.source_key or lead.chat_id or "").strip()
+        if ch.lower().startswith("tg_web:"):
+            ch = ch[7:]
+        ch = ch.lstrip("@")
+        if lead.chat_title and lead.chat_title.lstrip("@").lower() != ch.lower():
+            return f"📨 TG Web · {html.escape(lead.chat_title)} (@{html.escape(ch)})"
+        return f"📨 TG Web · @{html.escape(ch or 'channel')}"
     if stype == SOURCE_RSS:
         title = (lead.chat_title or lead.source_key or lead.chat_id or "").strip()
         if title.lower().startswith("rss:"):
@@ -501,6 +520,9 @@ def build_lead_keyboard(lead_id: int, lead: Lead | None = None) -> InlineKeyboar
         status_row.append(
             InlineKeyboardButton(text="🔇 Игнор автора", callback_data=f"lead:mute:{normalized_id}")
         )
+    status_row.append(
+        InlineKeyboardButton(text="🚫 ИП/Доки", callback_data=f"lead:ipdocs:{normalized_id}")
+    )
     rows.append(status_row)
 
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -627,10 +649,26 @@ class ScoutBot:
             return raw.strip().lower() in {"1", "true", "yes", "on"}
         return bool(self.config.crypto_only_external)
 
+    def _is_no_legal_docs_only(self) -> bool:
+        if hasattr(self.scout_service, "is_no_legal_docs_only"):
+            try:
+                return bool(self.scout_service.is_no_legal_docs_only())
+            except Exception:
+                pass
+        raw = self.storage.get_setting("no_legal_docs_only")
+        if raw is not None:
+            return raw.strip().lower() not in {"0", "false", "no", "off"}
+        return bool(getattr(self.config, "no_legal_docs_only", True))
+
     def _register_handlers(self) -> None:
         self.router.message.register(self._handle_start, Command("start"))
         self.router.message.register(self._handle_scan, Command("scan"))
         self.router.message.register(self._handle_stats, Command("stats"))
+        self.router.message.register(self._handle_health, Command("health"))
+        self.router.message.register(self._handle_digest, Command("digest"))
+        self.router.message.register(self._handle_search, Command("search"))
+        self.router.message.register(self._handle_nodocs, Command("nodocs"))
+        self.router.message.register(self._handle_export, Command("export"))
         self.router.message.register(self._handle_discover, Command("discover"))
         self.router.message.register(self._handle_channels, Command("channels"))
         self.router.message.register(self._handle_addchannel, Command("addchannel"))
@@ -651,6 +689,7 @@ class ScoutBot:
         self.router.message.register(self._handle_resume, Command("resume"))
         self.router.callback_query.register(self._handle_lead_callback, F.data.startswith("lead:"))
         self.router.callback_query.register(self._handle_source_callback, F.data.startswith("src:"))
+        self.router.callback_query.register(self._handle_filter_callback, F.data.startswith("flt:"))
 
     async def _handle_start(self, message: Message) -> None:
         if not self._is_admin_message(message):
@@ -658,38 +697,136 @@ class ScoutBot:
         poll_status = "⏸ На паузе" if self.paused else "▶️ Активен"
         active_ch = self._get_active_channels()
         source_badges = []
-        for stype in (SOURCE_TELEGRAM, SOURCE_REDDIT, SOURCE_GITHUB, SOURCE_RSS):
+        for stype in (SOURCE_TELEGRAM, SOURCE_TG_WEB, SOURCE_SUPERTEAM, SOURCE_GITHUB, SOURCE_RSS, SOURCE_REDDIT):
             icon = "🟢" if self._is_source_type_enabled(stype) else "🔴"
             source_badges.append(f"{icon} {_SOURCE_LABELS[stype]}")
         min_score = self._get_effective_min_score()
         min_budget = self._get_effective_min_budget_usd()
         crypto_only = "on" if self._is_crypto_only_external() else "off"
+        no_docs = "on" if self._is_no_legal_docs_only() else "off"
         auto_draft = "on" if self.config.auto_draft_enabled else "off"
 
         text = "\n".join(
             [
                 "<b>📡 TG &amp; Bounty Radar готов к работе</b>",
                 f"<b>Источники:</b> {' | '.join(source_badges)}",
-                f"<b>TG каналы ({len(active_ch)}):</b> {_format_channel_list(active_ch)}",
-                f"<b>Фильтры:</b> score≥{min_score}, budget≥${min_budget:.0f}, crypto_only={crypto_only}, auto_draft={auto_draft}",
+                f"<b>TG каналы ({len(active_ch)}):</b> {_format_channel_list(active_ch[:10])}",
+                f"<b>Фильтры:</b> score≥{min_score}, budget≥${min_budget:.0f}, crypto_only={crypto_only}, no_ip_docs={no_docs}, auto_draft={auto_draft}",
                 f"<b>Интервалы:</b> TG {int(self.config.poll_interval_sec)}с / Внешние {int(self.config.external_poll_interval_sec)}с",
                 f"<b>Автоопрос:</b> {poll_status}",
                 "",
                 "<b>Команды:</b>",
-                "/scan [all|tg|reddit|github|rss] — запустить сканирование",
-                "/leads [new|applied|crypto|tg|reddit|github|rss] — последние 5 лидов",
-                "/sources — внешние источники (Reddit/GitHub/RSS)",
-                "/addsource &lt;reddit|github|rss&gt; &lt;target&gt; [label] — добавить источник",
-                "/delsource &lt;id|target&gt; — удалить источник",
-                "/toggle &lt;tg|reddit|github|rss|id&gt; — вкл/выкл источник",
-                "/filters — текущие фильтры",
-                "/minbudget &lt;usd&gt; | /minscore &lt;0-100&gt; | /crypto [on|off]",
+                "/scan [all|tg|tgweb|superteam|github|rss|reddit] — запустить сканирование",
+                "/leads [new|applied|crypto|tg|tgweb|superteam|github|rss|reddit] — последние 5 лидов",
+                "/digest [часы] — топ лидов (KZT/Крипта первыми)",
+                "/search &lt;запрос&gt; — поиск по базе лидов",
+                "/health — статус источников и роутера",
+                "/sources | /addsource | /delsource | /toggle",
+                "/filters | /nodocs [on|off] | /minbudget &lt;usd&gt; | /minscore &lt;0-100&gt; | /crypto [on|off]",
                 "/mute &lt;author&gt; | /unmute &lt;author&gt; | /muted",
                 "/channels | /addchannel | /delchannel | /discover",
                 "/stats | /pause | /resume",
             ]
         )
         await message.answer(text, disable_web_page_preview=True)
+
+    async def _handle_nodocs(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        raw_arg = _extract_command_arg(message.text).lower()
+        if not raw_arg:
+            new_state = not self._is_no_legal_docs_only()
+        elif raw_arg in ("on", "1", "true", "yes", "вкл"):
+            new_state = True
+        elif raw_arg in ("off", "0", "false", "no", "выкл"):
+            new_state = False
+        else:
+            await message.answer("Используйте: <code>/nodocs [on|off]</code>")
+            return
+        self.storage.set_setting("no_legal_docs_only", "1" if new_state else "0")
+        state_text = "🚫 Включён (жёсткий бан ИП/ТОО/ООО/самозанятых/договоров/ЭСФ/АВР/KYC)" if new_state else "⚠️ Выключен"
+        await message.answer(f"Фильтр без ИП и документов: <b>{state_text}</b>")
+
+    async def _handle_search(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        query = _extract_command_arg(message.text)
+        if not query:
+            await message.answer("Укажите поисковый запрос: <code>/search fastapi</code> или <code>/search kaspi</code>")
+            return
+        search_fn = getattr(self.storage, "search_leads", None)
+        if not callable(search_fn):
+            await message.answer("⚠️ Поиск не поддерживается текущим хранилищем.")
+            return
+        found = search_fn(query, limit=5)
+        if not found:
+            await message.answer(f"ℹ️ По запросу <code>{html.escape(query)}</code> лидов не найдено.")
+            return
+        await message.answer(f"🔎 Найдено лидов по запросу <b>{html.escape(query)}</b>: {len(found)}")
+        if message.bot is not None:
+            await self.send_new_leads(message.bot, found)
+
+    async def _handle_digest(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        raw_arg = _extract_command_arg(message.text)
+        hours = 24
+        if raw_arg and raw_arg.split()[0].isdigit():
+            hours = max(1, min(168, int(raw_arg.split()[0])))
+        digest_fn = getattr(self.storage, "list_recent_top_leads", None)
+        if not callable(digest_fn):
+            leads = self.storage.list_leads(limit=5)
+        else:
+            leads = digest_fn(hours=hours, limit=8)
+        if not leads:
+            await message.answer(f"ℹ️ За последние {hours} ч. свежих лидов нет.")
+            return
+        lines = [f"<b>🔥 Топ заказов за {hours} ч. ({len(leads)}):</b>"]
+        for idx, ld in enumerate(leads, 1):
+            badge = "🔥KZT " if ld.is_kzt_payment else ("🪙CRYPTO " if ld.is_crypto_payment else "")
+            title = html.escape((ld.title or _truncate_snippet(ld.text, 60)).strip())
+            budget = html.escape(ld.budget or "—")
+            src = _SOURCE_LABELS.get(ld.source_type, ld.source_type)
+            link_part = f' — <a href="{html.escape(ld.msg_link, quote=True)}">открыть</a>' if ld.msg_link else ""
+            lines.append(f"{idx}. {badge}<b>[{int(ld.relevance_score)}]</b> [{src}] {title} ({budget}){link_part}")
+        await message.answer("\n".join(lines), disable_web_page_preview=True)
+
+    async def _handle_health(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        stats = self.storage.get_stats()
+        sources = self.storage.list_sources(active_only=False, limit=100)
+        errored = [s for s in sources if (s.last_error or "").strip()]
+        enabled_types = [
+            f"{'🟢' if self._is_source_type_enabled(st) else '🔴'} {_SOURCE_LABELS[st]}"
+            for st in (SOURCE_TELEGRAM, SOURCE_TG_WEB, SOURCE_SUPERTEAM, SOURCE_GITHUB, SOURCE_RSS, SOURCE_REDDIT)
+        ]
+        lines = [
+            "<b>🩺 Healthcheck радара</b>",
+            f"<b>Режим:</b> {'⏸ На паузе' if self.paused else '▶️ Активен'}",
+            f"<b>Модули:</b> {' | '.join(enabled_types)}",
+            f"<b>БД лидов:</b> {stats.total} (🔥KZT: {stats.kzt_leads}, 🪙Crypto: {stats.crypto_leads})",
+            f"<b>Роутер LLM:</b> <code>{html.escape(self.config.router_url)}</code> ({html.escape(self.config.filter_model)})",
+            f"<b>Ошибок источников:</b> {len(errored)}",
+        ]
+        for s in errored[:5]:
+            lines.append(f"• {html.escape(s.label or s.target)}: <i>{html.escape(_truncate_snippet(s.last_error, 80))}</i>")
+        tracker = getattr(self.scout_service, "health_tracker", None)
+        if tracker is not None and hasattr(tracker, "list_all"):
+            try:
+                metrics = tracker.list_all(limit=10)
+                if metrics:
+                    lines.append("")
+                    lines.append("<b>📈 Здоровье источников (топ):</b>")
+                    for m in metrics[:5]:
+                        badge = "🟢" if m.health_score >= 60 else ("🟡" if m.health_score > 25 else "🔴")
+                        lines.append(
+                            f"{badge} <code>{html.escape(m.source_type)}:{html.escape(m.target[:32])}</code> "
+                            f"— <b>{m.health_score}/100</b> (leads {m.leads_yielded}/{m.fetched_total})"
+                        )
+            except Exception:
+                logger.debug("Failed to read source health metrics for /health")
+        await message.answer("\n".join(lines), disable_web_page_preview=True)
 
     async def _handle_scan(self, message: Message) -> None:
         if not self._is_admin_message(message):
@@ -701,7 +838,7 @@ class ScoutBot:
         try:
             if target in ("tg", "telegram"):
                 report = await self.scout_service.scan_once()
-            elif target in ("reddit", "github", "gh", "rss"):
+            elif target in ("reddit", "github", "gh", "rss", "superteam", "st", "tgweb", "tg_web"):
                 stype = _SOURCE_ALIASES[target]
                 if hasattr(self.scout_service, "scan_external_once"):
                     report = await self.scout_service.scan_external_once(source_types=[stype])
@@ -712,7 +849,7 @@ class ScoutBot:
             else:
                 if target != "all":
                     await message.answer(
-                        "Неизвестный режим. Используйте: <code>/scan [all|tg|reddit|github|rss]</code>"
+                        "Неизвестный режим. Используйте: <code>/scan [all|tg|tgweb|superteam|github|rss|reddit]</code>"
                     )
                     return
                 report = await self.scout_service.scan_once()
@@ -1008,16 +1145,132 @@ class ScoutBot:
             return
         min_score = self._get_effective_min_score()
         min_budget = self._get_effective_min_budget_usd()
-        crypto_only = "🟢 Вкл" if self._is_crypto_only_external() else "⚪️ Выкл"
+        crypto_only = self._is_crypto_only_external()
+        no_docs = self._is_no_legal_docs_only()
+        try:
+            from bot_ui_helpers import build_filters_keyboard, format_filters_message
+
+            text = format_filters_message(
+                min_score=min_score,
+                min_budget_usd=min_budget,
+                min_hourly_usd=float(self.config.min_hourly_usd),
+                crypto_only_external=crypto_only,
+                no_legal_docs_only=no_docs,
+                auto_draft_enabled=self.config.auto_draft_enabled,
+            )
+            kb = build_filters_keyboard(
+                min_score=min_score,
+                min_budget_usd=min_budget,
+                crypto_only_external=crypto_only,
+                no_legal_docs_only=no_docs,
+            )
+            await message.answer(text, reply_markup=kb, disable_web_page_preview=True)
+            return
+        except Exception:
+            pass
+        crypto_label = "🟢 Вкл" if crypto_only else "⚪️ Выкл"
         auto_draft = "🟢 Вкл" if self.config.auto_draft_enabled else "⚪️ Выкл"
         lines = [
             "<b>🎛 Текущие фильтры радара</b>",
             f"<b>Мин. релевантность (/minscore):</b> {min_score}/100",
             f"<b>Мин. бюджет (/minbudget):</b> ${min_budget:.0f} (почасовой: ${float(self.config.min_hourly_usd):.0f}/hr)",
-            f"<b>Только крипто на внешних (/crypto):</b> {crypto_only}",
+            f"<b>Только крипто на внешних (/crypto):</b> {crypto_label}",
             f"<b>Автогенерация отклика:</b> {auto_draft}",
         ]
         await message.answer("\n".join(lines), disable_web_page_preview=True)
+
+    async def _handle_filter_callback(self, callback: CallbackQuery) -> None:
+        if not self._is_admin_callback(callback):
+            return
+        try:
+            from bot_ui_helpers import (
+                build_filters_keyboard,
+                format_filters_message,
+                parse_filter_callback,
+            )
+        except Exception:
+            await callback.answer("Модуль фильтров недоступен.")
+            return
+
+        parsed = parse_filter_callback(callback.data)
+        if parsed is None:
+            await callback.answer("Некорректное действие фильтра.")
+            return
+
+        field, op = parsed
+        if field == "nodocs" and op == "toggle":
+            new_val = not self._is_no_legal_docs_only()
+            self.storage.set_setting("no_legal_docs_only", "1" if new_val else "0")
+            await callback.answer("🚫 Без ИП/Доков: ВКЛ" if new_val else "⚠️ Без ИП/Доков: ВЫКЛ")
+        elif field == "crypto" and op == "toggle":
+            new_val = not self._is_crypto_only_external()
+            self.storage.set_setting("crypto_only_external", "1" if new_val else "0")
+            await callback.answer("🪙 Только Крипта: ВКЛ" if new_val else "🌐 Все оплаты: ВКЛ")
+        elif field == "score":
+            delta = 5 if op == "+5" else -5
+            new_score = max(0, min(100, self._get_effective_min_score() + delta))
+            self.storage.set_setting("min_score", str(new_score))
+            await callback.answer(f"Score ≥ {new_score}")
+        elif field == "budget":
+            delta = 10.0 if op == "+10" else -10.0
+            new_budget = max(0.0, self._get_effective_min_budget_usd() + delta)
+            self.storage.set_setting("min_budget_usd", str(new_budget))
+            await callback.answer(f"Budget ≥ ${new_budget:.0f}")
+        else:
+            await callback.answer("Неизвестная опция.")
+            return
+
+        if isinstance(callback.message, Message):
+            ms = self._get_effective_min_score()
+            mb = self._get_effective_min_budget_usd()
+            co = self._is_crypto_only_external()
+            nd = self._is_no_legal_docs_only()
+            try:
+                await callback.message.edit_text(
+                    format_filters_message(
+                        min_score=ms,
+                        min_budget_usd=mb,
+                        min_hourly_usd=float(self.config.min_hourly_usd),
+                        crypto_only_external=co,
+                        no_legal_docs_only=nd,
+                        auto_draft_enabled=self.config.auto_draft_enabled,
+                    ),
+                    reply_markup=build_filters_keyboard(
+                        min_score=ms,
+                        min_budget_usd=mb,
+                        crypto_only_external=co,
+                        no_legal_docs_only=nd,
+                    ),
+                    disable_web_page_preview=True,
+                )
+            except TelegramBadRequest:
+                pass
+
+    async def _handle_export(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        fmt = (_extract_command_arg(message.text).split()[0].lower() if _extract_command_arg(message.text) else "md")
+        leads = self.storage.list_leads(limit=20)
+        if not leads:
+            await message.answer("ℹ️ В базе пока нет лидов для экспорта.")
+            return
+        try:
+            from lead_exporter import export_leads_csv, export_leads_json, export_leads_markdown
+
+            if fmt == "json":
+                payload = export_leads_json(leads)
+            elif fmt == "csv":
+                payload = export_leads_csv(leads, include_bom=False)
+            else:
+                payload = export_leads_markdown(leads, title=f"TG-Scout Export ({len(leads)})")
+            preview = payload[:3600]
+            await message.answer(
+                f"<b>📤 Экспорт лидов ({html.escape(fmt.upper())}, {len(leads)} шт.)</b>\n\n"
+                f"<pre>{html.escape(preview)}</pre>",
+                disable_web_page_preview=True,
+            )
+        except Exception as exc:
+            await message.answer(f"❌ Ошибка экспорта: <code>{html.escape(str(exc))}</code>")
 
     async def _handle_minbudget(self, message: Message) -> None:
         if not self._is_admin_message(message):
@@ -1298,18 +1551,19 @@ class ScoutBot:
             await callback.answer("Заказ пропущен ⏭")
             return
 
-        if action == "mute":
+        if action in ("mute", "ipdocs"):
             lead = self.storage.get_lead(lead_id)
             if lead is None:
                 await callback.answer("Лид не найден.")
                 return
             raw_author = lead.author or lead.sender_username or ""
             norm_author = normalize_author(raw_author, source_type=lead.source_type)
+            reason = f"ip_docs lead #{lead_id}" if action == "ipdocs" else f"lead #{lead_id}"
             if norm_author:
-                self.storage.mute_author(norm_author, reason=f"lead #{lead_id}")
+                self.storage.mute_author(norm_author, reason=reason)
             self.storage.update_status(lead_id, STATUS_SKIPPED)
             await self._update_lead_card(callback, lead_id)
-            await callback.answer("Автор замучен 🔇")
+            await callback.answer("🚫 ИП/Доки — автор замучен" if action == "ipdocs" else "Автор замучен 🔇")
 
     async def send_new_leads(self, bot: Bot, leads: Sequence[Lead]) -> int:
         """Send new lead cards to admin_chat_id with RetryAfter flood-limit protection."""

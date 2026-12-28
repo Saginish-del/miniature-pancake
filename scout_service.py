@@ -26,7 +26,9 @@ from contracts import (
     SOURCE_GITHUB,
     SOURCE_REDDIT,
     SOURCE_RSS,
+    SOURCE_SUPERTEAM,
     SOURCE_TELEGRAM,
+    SOURCE_TG_WEB,
     STATUS_NEW,
     VALID_SOURCES,
     BotConfig,
@@ -56,6 +58,7 @@ from mtproto_scout import (
     extract_budget,
     is_real_client_order,
 )
+from payment_policy import detect_legal_docs_requirement
 from scoring import (
     CONTACT_FALLBACK,
     NOT_SPECIFIED,
@@ -64,6 +67,7 @@ from scoring import (
     enrich_lead,
     extract_budget_usd,
 )
+from source_health import SourceHealthTracker
 
 logger = logging.getLogger(__name__)
 
@@ -243,6 +247,7 @@ class ScoutService:
         post_filter: PostFilterProtocol | None = None,
         discovery_service: ChannelDiscoveryService | None = None,
         external_fetcher: ExternalFetcherProtocol | None = None,
+        health_tracker: SourceHealthTracker | None = None,
     ) -> None:
         self.config = config
         self.storage = storage
@@ -270,6 +275,11 @@ class ScoutService:
             if external_fetcher is not None
             else ExternalRadarFetcher(config=config)
         )
+        if health_tracker is not None:
+            self.health_tracker: SourceHealthTracker | None = health_tracker
+        else:
+            conn = getattr(storage, "_conn", None)
+            self.health_tracker = SourceHealthTracker(conn) if conn is not None else None
 
     def _create_client(self) -> Any:
         """Create a read-only Kurigram Client using the existing .session file."""
@@ -368,6 +378,17 @@ class ScoutService:
 
         return channels
 
+    def is_no_legal_docs_only(self) -> bool:
+        """Return True when orders requiring ИП/ТОО/ООО/документы/договор/KYC must be blocked."""
+        raw = self._safe_get_setting("no_legal_docs_only")
+        if raw is not None and raw.strip() != "":
+            low = raw.strip().lower()
+            if low in _TRUTHY_VALUES:
+                return True
+            if low in _FALSY_VALUES:
+                return False
+        return bool(getattr(self.config, "no_legal_docs_only", True))
+
     def _default_external_sources(self) -> list[ExternalSource]:
         sources: list[ExternalSource] = []
         for sub in self.config.reddit_subreddits:
@@ -386,6 +407,14 @@ class ScoutService:
             norm = normalize_source_target(SOURCE_RSS, feed_url)
             if norm:
                 sources.append(ExternalSource(source_type=SOURCE_RSS, target=norm))
+        for st_target in getattr(self.config, "superteam_targets", ()):
+            norm = normalize_source_target(SOURCE_SUPERTEAM, st_target)
+            if norm:
+                sources.append(ExternalSource(source_type=SOURCE_SUPERTEAM, target=norm))
+        for tgw_ch in getattr(self.config, "tg_web_channels", ()):
+            norm = normalize_source_target(SOURCE_TG_WEB, tgw_ch)
+            if norm:
+                sources.append(ExternalSource(source_type=SOURCE_TG_WEB, target=norm))
         return sources
 
     def get_active_external_sources(
@@ -454,6 +483,10 @@ class ScoutService:
             return max(1, int(self.config.github_max_age_hours))
         if source_type == SOURCE_RSS:
             return max(1, int(self.config.rss_max_age_hours))
+        if source_type == SOURCE_SUPERTEAM:
+            return max(1, int(getattr(self.config, "superteam_max_age_hours", 336)))
+        if source_type == SOURCE_TG_WEB:
+            return max(1, int(getattr(self.config, "tg_web_max_age_hours", 48)))
         return max(1, int(self.config.max_post_age_hours))
 
     def _safe_is_author_muted(self, author: str | None, *, source_type: SourceType | str = "") -> bool:
@@ -933,6 +966,7 @@ class ScoutService:
                 flair=item.flair,
                 min_budget_usd=eff_min_budget,
                 min_hourly_usd=min_hourly_usd,
+                no_legal_docs_only=self.is_no_legal_docs_only(),
             )
             if not prefilter_ok:
                 prefiltered_out += 1
@@ -1068,6 +1102,14 @@ class ScoutService:
                     fingerprint=candidate.fingerprint,
                 )
             leads.append(enriched)
+
+        try:
+            from dedup_engine import deduplicate_leads
+
+            leads, extra_deduped = deduplicate_leads(leads, threshold=0.72)
+            content_deduped += extra_deduped
+        except Exception:
+            pass
 
         leads.sort(key=_lead_priority_key)
         return (
@@ -1281,6 +1323,36 @@ class ScoutService:
                     fetched_items=fetched_items,
                     errors=errors,
                 )
+
+            if self.health_tracker is not None:
+                yielded_by_key: dict[str, int] = {}
+                for lead in leads:
+                    key = (lead.source_key or f"{lead.source_type}:{lead.chat_id}").strip()
+                    yielded_by_key[key] = yielded_by_key.get(key, 0) + 1
+                for res in fetch_results:
+                    s_key = f"{res.source_type}:{res.target}"
+                    legal_blocked = sum(
+                        1 for it in res.items if detect_legal_docs_requirement(it.text)[0]
+                    )
+                    yielded_cnt = yielded_by_key.get(s_key, 0)
+                    if not yielded_cnt and res.items:
+                        item_keys = {it.source_key for it in res.items if it.source_key}
+                        yielded_cnt = sum(yielded_by_key.get(k, 0) for k in item_keys)
+                    try:
+                        self.health_tracker.record_run(
+                            res.source_type,
+                            res.target,
+                            fetched=len(res.items),
+                            yielded=yielded_cnt,
+                            legal_docs_blocked=legal_blocked,
+                            error=res.error or "",
+                        )
+                    except Exception:
+                        logger.debug(
+                            "Failed to record source health for %s:%s",
+                            res.source_type,
+                            res.target,
+                        )
 
             return ScanReport(
                 matched_orders=len(leads),

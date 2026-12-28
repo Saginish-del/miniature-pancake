@@ -35,10 +35,18 @@ from contracts import (
     SOURCE_GITHUB,
     SOURCE_REDDIT,
     SOURCE_RSS,
+    SOURCE_SUPERTEAM,
+    SOURCE_TG_WEB,
     SourceType,
     normalize_author,
     normalize_source_target,
 )
+from pathlib import Path
+from bounty_boards_fetcher import JsonBoardFetcher, is_json_board_url
+from http_cache import PersistentHttpCache
+from payment_policy import detect_bounty_trap
+from superteam_fetcher import SuperteamEarnFetcher
+from tg_web_fetcher import TelegramWebFetcher
 
 logger = logging.getLogger(__name__)
 
@@ -748,11 +756,14 @@ class GitHubBountyFetcher:
         config: BotConfig,
         *,
         rate_limiter: _AsyncRateLimiter | None = None,
+        http_cache: PersistentHttpCache | None = None,
     ) -> None:
         self.config = config
         self._rate_limiter = rate_limiter or _AsyncRateLimiter(DEFAULT_GITHUB_MIN_INTERVAL_SEC)
+        self._etag_cache: dict[str, tuple[str, str]] = {}
+        self._http_cache = http_cache
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, url: str = "") -> dict[str, str]:
         headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": _GITHUB_API_VERSION,
@@ -761,6 +772,15 @@ class GitHubBountyFetcher:
         token = (self.config.github_token or "").strip()
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        if self._http_cache is not None and url:
+            headers.update(self._http_cache.get_conditional_headers(url))
+        cached = self._etag_cache.get(url)
+        if cached:
+            etag, last_mod = cached
+            if etag and "If-None-Match" not in headers:
+                headers["If-None-Match"] = etag
+            if last_mod and "If-Modified-Since" not in headers:
+                headers["If-Modified-Since"] = last_mod
         return headers
 
     def _is_repo_target(self, target: str) -> bool:
@@ -811,10 +831,33 @@ class GitHubBountyFetcher:
         limit = max(1, min(100, int(self.config.github_limit)))
         url, is_repo = self._build_url(normalized, limit=limit)
 
+        if self._http_cache is not None:
+            cooldown = self._http_cache.remaining_cooldown(url)
+            if cooldown > 0:
+                return ExternalFetchResult(
+                    source_type=SOURCE_GITHUB,
+                    target=normalized,
+                    error=f"GitHub cooldown active ({cooldown:.0f}s remaining)",
+                )
+
         await self._rate_limiter.wait()
         try:
-            async with session.get(url, headers=self._headers()) as resp:
+            async with session.get(url, headers=self._headers(url)) as resp:
+                if resp.status == 304:
+                    return ExternalFetchResult(
+                        source_type=SOURCE_GITHUB,
+                        target=normalized,
+                        items=[],
+                    )
+
                 if resp.status == 200:
+                    headers = resp.headers or {}
+                    etag = str(headers.get("ETag") or "").strip()
+                    last_mod = str(headers.get("Last-Modified") or "").strip()
+                    if etag or last_mod:
+                        self._etag_cache[url] = (etag, last_mod)
+                        if self._http_cache is not None:
+                            self._http_cache.save_validators(url, etag=etag, last_modified=last_mod)
                     raw_text = await _read_limited_text(resp)
                     try:
                         payload = json.loads(raw_text)
@@ -849,6 +892,8 @@ class GitHubBountyFetcher:
                     retry_after = _parse_retry_after(headers.get("Retry-After"))
                     if retry_after is not None and retry_after > 0:
                         self._rate_limiter.defer(retry_after)
+                    if resp.status == 429 and self._http_cache is not None:
+                        self._http_cache.record_rate_limit(url, retry_after_sec=retry_after)
                     detail_parts = [f"GitHub HTTP {resp.status}"]
                     if remaining == "0":
                         detail_parts.append("rate limit exhausted")
@@ -923,6 +968,24 @@ class GitHubBountyFetcher:
                         labels.append(lbl.strip())
 
             repo_slug = self._extract_repo_slug(issue, fallback_repo=fallback_repo)
+
+            # Drop prompt-injection traps, mirror aggregator repos, $1-$5 micro-bounty spam, overcrowded issues (>25 comments), drainer scams
+            raw_comments = issue.get("comments")
+            try:
+                comments_count = int(raw_comments) if raw_comments is not None else 0
+            except (TypeError, ValueError):
+                comments_count = 0
+            is_trap, trap_reason = detect_bounty_trap(
+                title,
+                body,
+                comments_count=comments_count,
+                labels=labels,
+                repo_slug=repo_slug,
+            )
+            if is_trap:
+                logger.debug("Skipping GitHub bounty trap (%s): %s", trap_reason, title[:80])
+                continue
+
             number = issue.get("number")
             if repo_slug and number is not None:
                 external_id = f"{repo_slug}#{number}"
@@ -975,16 +1038,34 @@ class GitHubBountyFetcher:
 
 
 class RSSFetcher:
-    """Fetches and parses arbitrary HTTP(S) RSS 2.0, Atom 1.0, and RDF/RSS 1.0 feeds."""
+    """Fetches and parses arbitrary HTTP(S) RSS 2.0, Atom 1.0, RDF/RSS 1.0, and JSON board feeds."""
 
-    def __init__(self, config: BotConfig) -> None:
+    def __init__(
+        self,
+        config: BotConfig,
+        *,
+        http_cache: PersistentHttpCache | None = None,
+    ) -> None:
         self.config = config
+        self._etag_cache: dict[str, tuple[str, str]] = {}
+        self._http_cache = http_cache
+        self._json_board_fetcher = JsonBoardFetcher(config)
 
-    def _headers(self) -> dict[str, str]:
-        return {
+    def _headers(self, feed_url: str = "") -> dict[str, str]:
+        headers = {
             "User-Agent": self.config.reddit_user_agent or "tg-scout-radar/2.0",
             "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5",
         }
+        if self._http_cache is not None and feed_url:
+            headers.update(self._http_cache.get_conditional_headers(feed_url))
+        cached = self._etag_cache.get(feed_url)
+        if cached:
+            etag, last_mod = cached
+            if etag and "If-None-Match" not in headers:
+                headers["If-None-Match"] = etag
+            if last_mod and "If-Modified-Since" not in headers:
+                headers["If-Modified-Since"] = last_mod
+        return headers
 
     async def fetch(
         self,
@@ -999,15 +1080,49 @@ class RSSFetcher:
                 error=f"Invalid RSS feed URL: {target!r}",
             )
 
+        if is_json_board_url(feed_url):
+            return await self._json_board_fetcher.fetch(session, feed_url)
+
+        if self._http_cache is not None:
+            cooldown = self._http_cache.remaining_cooldown(feed_url)
+            if cooldown > 0:
+                return ExternalFetchResult(
+                    source_type=SOURCE_RSS,
+                    target=feed_url,
+                    error=f"RSS cooldown active ({cooldown:.0f}s remaining)",
+                )
+
         limit = max(1, min(100, int(self.config.rss_limit)))
         try:
-            async with session.get(feed_url, headers=self._headers()) as resp:
+            async with session.get(feed_url, headers=self._headers(feed_url)) as resp:
+                if resp.status == 304:
+                    return ExternalFetchResult(
+                        source_type=SOURCE_RSS,
+                        target=feed_url,
+                        items=[],
+                    )
+                if resp.status == 429:
+                    retry_after = _parse_retry_after((resp.headers or {}).get("Retry-After"))
+                    if self._http_cache is not None:
+                        self._http_cache.record_rate_limit(feed_url, retry_after_sec=retry_after)
+                    return ExternalFetchResult(
+                        source_type=SOURCE_RSS,
+                        target=feed_url,
+                        error=f"RSS HTTP 429 for {feed_url}",
+                    )
                 if resp.status != 200:
                     return ExternalFetchResult(
                         source_type=SOURCE_RSS,
                         target=feed_url,
                         error=f"RSS HTTP {resp.status} for {feed_url}",
                     )
+                headers = resp.headers or {}
+                etag = str(headers.get("ETag") or "").strip()
+                last_mod = str(headers.get("Last-Modified") or "").strip()
+                if etag or last_mod:
+                    self._etag_cache[feed_url] = (etag, last_mod)
+                    if self._http_cache is not None:
+                        self._http_cache.save_validators(feed_url, etag=etag, last_modified=last_mod)
                 xml_text = await _read_limited_text(resp)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
             return ExternalFetchResult(
@@ -1039,7 +1154,7 @@ class RSSFetcher:
 
 
 class ExternalRadarFetcher(ExternalFetcherProtocol):
-    """Coordinates concurrent fetching across Reddit, GitHub Issues, and RSS sources."""
+    """Coordinates concurrent fetching across Reddit, GitHub, RSS, Superteam Earn, and TG Web sources."""
 
     def __init__(
         self,
@@ -1051,17 +1166,39 @@ class ExternalRadarFetcher(ExternalFetcherProtocol):
         max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
         reddit_min_interval_sec: float = DEFAULT_REDDIT_MIN_INTERVAL_SEC,
         github_min_interval_sec: float = DEFAULT_GITHUB_MIN_INTERVAL_SEC,
+        http_cache: PersistentHttpCache | None = None,
+        cache_db_path: Path | str | None = None,
     ) -> None:
         self.config = config
         self._session = session
         self._session_factory = session_factory
         self._timeout_sec = max(1.0, float(timeout_sec))
         self._max_concurrency = max(1, int(max_concurrency))
+        self._owns_http_cache = False
+        if http_cache is not None:
+            self.http_cache: PersistentHttpCache | None = http_cache
+        elif cache_db_path is not None:
+            self.http_cache = PersistentHttpCache(cache_db_path)
+            self._owns_http_cache = True
+        else:
+            self.http_cache = None
         self._reddit_limiter = _AsyncRateLimiter(reddit_min_interval_sec)
         self._github_limiter = _AsyncRateLimiter(github_min_interval_sec)
         self.reddit_fetcher = RedditFetcher(config, rate_limiter=self._reddit_limiter)
-        self.github_fetcher = GitHubBountyFetcher(config, rate_limiter=self._github_limiter)
-        self.rss_fetcher = RSSFetcher(config)
+        self.github_fetcher = GitHubBountyFetcher(
+            config,
+            rate_limiter=self._github_limiter,
+            http_cache=self.http_cache,
+        )
+        self.rss_fetcher = RSSFetcher(config, http_cache=self.http_cache)
+        self.superteam_fetcher = SuperteamEarnFetcher(config)
+        self.tg_web_fetcher = TelegramWebFetcher(config)
+
+    def close(self) -> None:
+        """Close owned PersistentHttpCache connection if created from cache_db_path."""
+        if self._owns_http_cache and self.http_cache is not None:
+            self.http_cache.close()
+            self._owns_http_cache = False
 
     def _create_session(self) -> aiohttp.ClientSession:
         if self._session_factory is not None:
@@ -1080,6 +1217,10 @@ class ExternalRadarFetcher(ExternalFetcherProtocol):
             return await self.github_fetcher.fetch(session, source.target)
         if source.source_type == SOURCE_RSS:
             return await self.rss_fetcher.fetch(session, source.target)
+        if source.source_type == SOURCE_SUPERTEAM:
+            return await self.superteam_fetcher.fetch(session, source.target)
+        if source.source_type == SOURCE_TG_WEB:
+            return await self.tg_web_fetcher.fetch(session, source.target)
         return ExternalFetchResult(
             source_type=source.source_type,
             target=source.target,
@@ -1172,6 +1313,8 @@ __all__ = [
     "RedditFetcher",
     "GitHubBountyFetcher",
     "RSSFetcher",
+    "SuperteamEarnFetcher",
+    "TelegramWebFetcher",
     "ExternalRadarFetcher",
     "fetch_single_source",
 ]

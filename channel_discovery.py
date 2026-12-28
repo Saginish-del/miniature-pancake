@@ -308,13 +308,44 @@ def _clean_html(raw: str) -> str:
     return text.strip()
 
 
+_DEV_JOB_HANDLE_RE = re.compile(
+    r"(?:jobs?|devs?|freelance|frilans|orders?|zakaz\w*|bount(?:y|ies)|hiring|work|bots?|code|it_)",
+    re.IGNORECASE,
+)
+_HARD_SCAM_SUBSTRINGS: tuple[str, ...] = (
+    "buyerr",
+    "buyer",
+    "obmen",
+    "exchange",
+    "casino",
+    "kazino",
+    "betting",
+    "stavki",
+    "airdrop",
+    "forex",
+    "binary",
+    "gambling",
+    "roulette",
+    "jackpot",
+    "arbitrage",
+    "arbitrazh",
+    "tradebot",
+    "drainer",
+    "signal",
+    "scam",
+    "phish",
+    "slots",
+    "poker",
+)
+
+
 def is_suspicious_username(username: str) -> bool:
     """Return True if a Telegram username looks like crypto/spam, hex ID, or gibberish.
 
     Designed to reject spammy handles (e.g. ``euro_buyerr``, ``btc94370eth``,
     ``apt139usdt_01``, ``nnwseclmk5hg``, ``userc4ae7848dba42910unityorbit00``)
-    while allowing legitimate IT/freelance handles (e.g. ``pythonportal``,
-    ``python_zakazy``, ``itmankz``, ``n8n_ru``, ``tg_bots_chat``).
+    while allowing legitimate IT/freelance/Web3-dev handles (e.g. ``pythonportal``,
+    ``python_zakazy``, ``itmankz``, ``cryptodevjobs``, ``cryptojobslist``, ``tondev_jobs``).
     """
     if not username:
         return True
@@ -335,18 +366,27 @@ def is_suspicious_username(username: str) -> bool:
     if _TICKER_DIGITS_RE.search(u):
         return True
 
-    # 3. Unambiguous crypto/spam substrings.
-    for bad in _SPAM_USERNAME_SUBSTRINGS:
+    # 3. Hard-banned scam/casino/exchange substrings (never allowed even with dev/job words).
+    for bad in _HARD_SCAM_SUBSTRINGS:
         if bad in u:
             return True
 
-    # 4. Boundary-safe token matching (separates on '_' and letter/digit transitions).
-    tokens = _ALPHA_NUM_TOKEN_RE.findall(u)
-    for tok in tokens:
-        if tok in _SPAM_USERNAME_TOKENS:
-            return True
+    is_dev_job_handle = bool(_DEV_JOB_HANDLE_RE.search(u))
 
-    # 5. Anti-gibberish vowel / consonant-cluster checks on longer alpha tokens.
+    # 4. Unambiguous crypto/spam substrings (allowed only when clearly a dev/job/freelance channel).
+    if not is_dev_job_handle:
+        for bad in _SPAM_USERNAME_SUBSTRINGS:
+            if bad in u:
+                return True
+
+    # 5. Boundary-safe token matching (separates on '_' and letter/digit transitions).
+    tokens = _ALPHA_NUM_TOKEN_RE.findall(u)
+    if not is_dev_job_handle:
+        for tok in tokens:
+            if tok in _SPAM_USERNAME_TOKENS:
+                return True
+
+    # 6. Anti-gibberish vowel / consonant-cluster checks on longer alpha tokens.
     for tok in tokens:
         if not tok.isalpha():
             continue

@@ -37,7 +37,21 @@ DEFAULT_POLL_INTERVAL_SEC: int = 300
 DEFAULT_EXTERNAL_POLL_INTERVAL_SEC: int = 180
 DEFAULT_LOOKBACK_DAYS: int = 14
 DEFAULT_MESSAGES_LIMIT: int = 200
-DEFAULT_CHANNELS: tuple[str, ...] = ("itmankz", "freelance_chat_it")
+DEFAULT_CHANNELS: tuple[str, ...] = (
+    "itmankz",
+    "freelance_chat_it",
+    "zakazy_it",
+    "it_zakazy",
+    "zablik_orders",
+    "workmasterit",
+    "theyseeku",
+    "normrabota",
+    "job_developer",
+    "program_job",
+    "remoteit",
+    "freelancetaverna",
+    "job_python",
+)
 
 # External freelance & crypto-bounty radar defaults
 DEFAULT_REDDIT_SUBREDDITS: tuple[str, ...] = (
@@ -53,15 +67,48 @@ DEFAULT_GITHUB_QUERIES: tuple[str, ...] = (
     'is:issue is:open label:bounty,Bounty,"💎 Bounty",algora,opire',
     'is:issue is:open ("bounty" OR "reward") (python OR golang OR android OR telegram)',
     'is:issue is:open ("usdt" OR "usdc" OR "btc" OR "crypto") bounty',
+    'is:issue is:open ("ton" OR "telegram" OR "solana") ("bounty" OR "reward")',
 )
-DEFAULT_GITHUB_REPOS: tuple[str, ...] = ()
-DEFAULT_RSS_FEEDS: tuple[str, ...] = ()
+DEFAULT_GITHUB_REPOS: tuple[str, ...] = (
+    "ton-society/grants-and-bounties",
+)
+DEFAULT_RSS_FEEDS: tuple[str, ...] = (
+    "https://freelancehunt.com/projects.rss",
+    "https://www.fl.ru/rss/all.xml?category=5",
+    "https://www.fl.ru/rss/all.xml?category=2",
+    "https://cryptojobslist.com/rss",
+    "https://weworkremotely.com/categories/remote-programming-jobs.rss",
+    "https://remoteok.com/api?tag=dev",
+    "https://remotive.com/api/remote-jobs?category=software-dev&limit=25",
+)
+DEFAULT_SUPERTEAM_TARGETS: tuple[str, ...] = ("bounty",)
+DEFAULT_TG_WEB_CHANNELS: tuple[str, ...] = (
+    "it_zakazy",
+    "zablik_orders",
+    "workmasterit",
+    "theyseeku",
+    "normrabota",
+    "job_developer",
+    "program_job",
+    "remoteit",
+    "freelancetaverna",
+    "job_python",
+    "vakansii_tehspecialists",
+    "freeworkfeed",
+    "cryptojobslist",
+    "web3hiring",
+    "kzfreelance",
+)
 DEFAULT_REDDIT_LIMIT: int = 25
 DEFAULT_GITHUB_LIMIT: int = 25
 DEFAULT_RSS_LIMIT: int = 30
+DEFAULT_SUPERTEAM_LIMIT: int = 30
+DEFAULT_TG_WEB_LIMIT: int = 25
 DEFAULT_REDDIT_MAX_AGE_HOURS: int = 24
 DEFAULT_GITHUB_MAX_AGE_HOURS: int = 168
 DEFAULT_RSS_MAX_AGE_HOURS: int = 48
+DEFAULT_SUPERTEAM_MAX_AGE_HOURS: int = 336
+DEFAULT_TG_WEB_MAX_AGE_HOURS: int = 48
 DEFAULT_REDDIT_USER_AGENT: str = "linux:tg-scout-radar:v2.0 (by /u/tg_scout_reader)"
 DEFAULT_MIN_BUDGET_USD: float = 30.0
 DEFAULT_MIN_HOURLY_USD: float = 15.0
@@ -195,15 +242,30 @@ STATUS_APPLIED: LeadStatus = "applied"
 STATUS_SKIPPED: LeadStatus = "skipped"
 VALID_STATUSES: frozenset[str] = frozenset({STATUS_NEW, STATUS_APPLIED, STATUS_SKIPPED})
 
-SourceType = Literal["telegram", "reddit", "github", "rss"]
+SourceType = Literal["telegram", "reddit", "github", "rss", "superteam", "tg_web"]
 SOURCE_TELEGRAM: SourceType = "telegram"
 SOURCE_REDDIT: SourceType = "reddit"
 SOURCE_GITHUB: SourceType = "github"
 SOURCE_RSS: SourceType = "rss"
+SOURCE_SUPERTEAM: SourceType = "superteam"
+SOURCE_TG_WEB: SourceType = "tg_web"
 VALID_SOURCES: frozenset[str] = frozenset(
-    {SOURCE_TELEGRAM, SOURCE_REDDIT, SOURCE_GITHUB, SOURCE_RSS}
+    {
+        SOURCE_TELEGRAM,
+        SOURCE_REDDIT,
+        SOURCE_GITHUB,
+        SOURCE_RSS,
+        SOURCE_SUPERTEAM,
+        SOURCE_TG_WEB,
+    }
 )
-EXTERNAL_SOURCE_TYPES: tuple[SourceType, ...] = (SOURCE_REDDIT, SOURCE_GITHUB, SOURCE_RSS)
+EXTERNAL_SOURCE_TYPES: tuple[SourceType, ...] = (
+    SOURCE_REDDIT,
+    SOURCE_GITHUB,
+    SOURCE_RSS,
+    SOURCE_SUPERTEAM,
+    SOURCE_TG_WEB,
+)
 
 
 def normalize_chat_id(chat_id: str | int) -> str:
@@ -255,13 +317,13 @@ def stable_external_message_id(external_id: str) -> int:
 
 
 def normalize_source_target(source_type: SourceType | str, target: str) -> str:
-    """Validate and canonicalize a target string for reddit/github/rss/telegram sources."""
+    """Validate and canonicalize a target string for external and telegram sources."""
     stype = str(source_type or "").strip().lower()
     raw = (target or "").strip()
     if not raw:
         return ""
 
-    if stype == SOURCE_TELEGRAM:
+    if stype in (SOURCE_TELEGRAM, SOURCE_TG_WEB):
         return normalize_chat_id(raw)
 
     if stype == SOURCE_REDDIT:
@@ -293,6 +355,20 @@ def normalize_source_target(source_type: SourceType | str, target: str) -> str:
         if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
             return ""
         return raw
+
+    if stype == SOURCE_SUPERTEAM:
+        low = raw.lower().strip("/")
+        if low in ("bounty", "bounties"):
+            return "bounty"
+        if low in ("project", "projects"):
+            return "project"
+        if low in ("all", "any", "listings"):
+            return "all"
+        if low.startswith(("http://", "https://")):
+            parsed = urllib.parse.urlsplit(raw)
+            if parsed.hostname and "superteam.fun" in parsed.hostname.lower():
+                return raw
+        return ""
 
     return ""
 
@@ -398,7 +474,7 @@ def load_dotenv_file(path: Path = DEFAULT_ENV_PATH, *, override: bool = False) -
 
 @dataclass(slots=True)
 class Lead:
-    """Normalized freelance order or bounty lead from Telegram, Reddit, GitHub, or RSS."""
+    """Normalized freelance order or bounty lead from Telegram, TG Web, Reddit, GitHub, Superteam, or RSS."""
 
     chat_id: str
     message_id: int
@@ -459,7 +535,7 @@ class Lead:
 
 @dataclass(slots=True)
 class ExternalItem:
-    """Normalized raw item fetched from Reddit, GitHub Issues, or an RSS/Atom feed."""
+    """Normalized raw item fetched from Reddit, GitHub Issues, Superteam, TG Web, or an RSS/Atom feed."""
 
     source_type: SourceType
     source_key: str
@@ -487,7 +563,7 @@ class ExternalItem:
 
 @dataclass(slots=True)
 class ExternalSource:
-    """Configured or DB-persisted external source (subreddit, GitHub query/repo, or RSS URL)."""
+    """Configured or DB-persisted external source (subreddit, GitHub query/repo, RSS, Superteam, or TG Web)."""
 
     source_type: SourceType
     target: str
@@ -513,6 +589,10 @@ class ExternalSource:
             elif self.source_type == SOURCE_RSS and self.target:
                 parsed = urllib.parse.urlsplit(self.target)
                 self.label = parsed.hostname or self.target[:48]
+            elif self.source_type == SOURCE_SUPERTEAM and self.target:
+                self.label = f"Superteam Earn ({self.target})"
+            elif self.source_type == SOURCE_TG_WEB and self.target:
+                self.label = f"@{self.target} (web)"
         self.is_active = bool(self.is_active)
 
 
@@ -535,9 +615,12 @@ class LeadAnalysis:
     contact: str = "не указан"
     relevance_score: int = 0
     is_crypto_payment: bool = False
+    is_kzt_payment: bool = False
     payment_methods: list[str] = field(default_factory=list)
     budget_usd: float | None = None
     is_hourly_budget: bool = False
+    requires_legal_docs: bool = False
+    legal_docs_reason: str = ""
 
 
 @dataclass(slots=True)
@@ -646,6 +729,7 @@ class ScanReport:
     scanned_sources: int = 0
     fetched_items: int = 0
     budget_rejected: int = 0
+    legal_docs_rejected: int = 0
     author_muted: int = 0
     source_breakdown: dict[str, int] = field(default_factory=dict)
 
@@ -682,6 +766,8 @@ class BotConfig:
     reddit_enabled: bool = True
     github_enabled: bool = True
     rss_enabled: bool = True
+    superteam_enabled: bool = True
+    tg_web_enabled: bool = True
     reddit_subreddits: tuple[str, ...] = DEFAULT_REDDIT_SUBREDDITS
     reddit_limit: int = DEFAULT_REDDIT_LIMIT
     reddit_max_age_hours: int = DEFAULT_REDDIT_MAX_AGE_HOURS
@@ -695,9 +781,16 @@ class BotConfig:
     rss_feeds: tuple[str, ...] = DEFAULT_RSS_FEEDS
     rss_limit: int = DEFAULT_RSS_LIMIT
     rss_max_age_hours: int = DEFAULT_RSS_MAX_AGE_HOURS
+    superteam_targets: tuple[str, ...] = DEFAULT_SUPERTEAM_TARGETS
+    superteam_limit: int = DEFAULT_SUPERTEAM_LIMIT
+    superteam_max_age_hours: int = DEFAULT_SUPERTEAM_MAX_AGE_HOURS
+    tg_web_channels: tuple[str, ...] = DEFAULT_TG_WEB_CHANNELS
+    tg_web_limit: int = DEFAULT_TG_WEB_LIMIT
+    tg_web_max_age_hours: int = DEFAULT_TG_WEB_MAX_AGE_HOURS
     min_budget_usd: float = DEFAULT_MIN_BUDGET_USD
     min_hourly_usd: float = DEFAULT_MIN_HOURLY_USD
     crypto_only_external: bool = False
+    no_legal_docs_only: bool = True
     auto_draft_enabled: bool = True
     external_poll_interval_sec: int = DEFAULT_EXTERNAL_POLL_INTERVAL_SEC
 
@@ -879,6 +972,8 @@ def load_bot_config(
     reddit_enabled = _parse_bool_env("REDDIT_ENABLED", True)
     github_enabled = _parse_bool_env("GITHUB_ENABLED", True)
     rss_enabled = _parse_bool_env("RSS_ENABLED", True)
+    superteam_enabled = _parse_bool_env("SUPERTEAM_ENABLED", True)
+    tg_web_enabled = _parse_bool_env("TG_WEB_ENABLED", True)
 
     raw_subs = os.getenv("REDDIT_SUBREDDITS")
     if raw_subs is None:
@@ -918,14 +1013,47 @@ def load_bot_config(
 
     github_include_assigned = _parse_bool_env("GITHUB_INCLUDE_ASSIGNED", False)
 
-    raw_rss = os.getenv("RSS_FEEDS", "").strip()
-    rss_feeds = _parse_csv_targets(raw_rss, SOURCE_RSS) if raw_rss else DEFAULT_RSS_FEEDS
+    raw_rss = os.getenv("RSS_FEEDS")
+    if raw_rss is None:
+        rss_feeds = DEFAULT_RSS_FEEDS
+    elif raw_rss.strip():
+        rss_feeds = _parse_csv_targets(raw_rss, SOURCE_RSS)
+    else:
+        rss_feeds = ()
 
     raw_rss_limit = os.getenv("RSS_LIMIT", str(DEFAULT_RSS_LIMIT)).strip()
     rss_limit = max(1, min(100, int(raw_rss_limit))) if raw_rss_limit else DEFAULT_RSS_LIMIT
 
     raw_rss_age = os.getenv("RSS_MAX_AGE_HOURS", str(DEFAULT_RSS_MAX_AGE_HOURS)).strip()
     rss_max_age_hours = max(1, int(raw_rss_age)) if raw_rss_age else DEFAULT_RSS_MAX_AGE_HOURS
+
+    raw_st_targets = os.getenv("SUPERTEAM_TARGETS")
+    if raw_st_targets is None:
+        superteam_targets = DEFAULT_SUPERTEAM_TARGETS
+    elif raw_st_targets.strip():
+        superteam_targets = _parse_csv_targets(raw_st_targets, SOURCE_SUPERTEAM)
+    else:
+        superteam_targets = ()
+
+    raw_st_limit = os.getenv("SUPERTEAM_LIMIT", str(DEFAULT_SUPERTEAM_LIMIT)).strip()
+    superteam_limit = max(1, min(100, int(raw_st_limit))) if raw_st_limit else DEFAULT_SUPERTEAM_LIMIT
+
+    raw_st_age = os.getenv("SUPERTEAM_MAX_AGE_HOURS", str(DEFAULT_SUPERTEAM_MAX_AGE_HOURS)).strip()
+    superteam_max_age_hours = max(1, int(raw_st_age)) if raw_st_age else DEFAULT_SUPERTEAM_MAX_AGE_HOURS
+
+    raw_tgw = os.getenv("TG_WEB_CHANNELS")
+    if raw_tgw is None:
+        tg_web_channels = DEFAULT_TG_WEB_CHANNELS
+    elif raw_tgw.strip():
+        tg_web_channels = _parse_csv_targets(raw_tgw, SOURCE_TG_WEB)
+    else:
+        tg_web_channels = ()
+
+    raw_tgw_limit = os.getenv("TG_WEB_LIMIT", str(DEFAULT_TG_WEB_LIMIT)).strip()
+    tg_web_limit = max(1, min(100, int(raw_tgw_limit))) if raw_tgw_limit else DEFAULT_TG_WEB_LIMIT
+
+    raw_tgw_age = os.getenv("TG_WEB_MAX_AGE_HOURS", str(DEFAULT_TG_WEB_MAX_AGE_HOURS)).strip()
+    tg_web_max_age_hours = max(1, int(raw_tgw_age)) if raw_tgw_age else DEFAULT_TG_WEB_MAX_AGE_HOURS
 
     raw_min_budget = os.getenv("MIN_BUDGET_USD", str(DEFAULT_MIN_BUDGET_USD)).strip()
     try:
@@ -940,6 +1068,7 @@ def load_bot_config(
         raise ValueError(f"MIN_HOURLY_USD must be numeric, got {raw_min_hourly!r}") from exc
 
     crypto_only_external = _parse_bool_env("CRYPTO_ONLY_EXTERNAL", False)
+    no_legal_docs_only = _parse_bool_env("NO_LEGAL_DOCS_ONLY", True)
     auto_draft_enabled = _parse_bool_env("AUTO_DRAFT_ENABLED", True)
 
     return BotConfig(
@@ -970,6 +1099,8 @@ def load_bot_config(
         reddit_enabled=reddit_enabled,
         github_enabled=github_enabled,
         rss_enabled=rss_enabled,
+        superteam_enabled=superteam_enabled,
+        tg_web_enabled=tg_web_enabled,
         reddit_subreddits=reddit_subreddits,
         reddit_limit=reddit_limit,
         reddit_max_age_hours=reddit_max_age_hours,
@@ -983,9 +1114,16 @@ def load_bot_config(
         rss_feeds=rss_feeds,
         rss_limit=rss_limit,
         rss_max_age_hours=rss_max_age_hours,
+        superteam_targets=superteam_targets,
+        superteam_limit=superteam_limit,
+        superteam_max_age_hours=superteam_max_age_hours,
+        tg_web_channels=tg_web_channels,
+        tg_web_limit=tg_web_limit,
+        tg_web_max_age_hours=tg_web_max_age_hours,
         min_budget_usd=min_budget_usd,
         min_hourly_usd=min_hourly_usd,
         crypto_only_external=crypto_only_external,
+        no_legal_docs_only=no_legal_docs_only,
         auto_draft_enabled=auto_draft_enabled,
         external_poll_interval_sec=external_poll_interval_sec,
     )

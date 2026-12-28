@@ -310,6 +310,13 @@ class LeadStorage:
             check_same_thread=False,
         )
         self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA busy_timeout=5000")
+        if target != ":memory:":
+            try:
+                self._conn.execute("PRAGMA journal_mode=WAL")
+                self._conn.execute("PRAGMA synchronous=NORMAL")
+            except sqlite3.Error:
+                pass
         self.init_db()
 
     def init_db(self) -> None:
@@ -530,6 +537,67 @@ class LeadStorage:
         params.append(lim)
         rows = self._conn.execute(
             f"SELECT * FROM leads{where_sql} ORDER BY id DESC LIMIT ?",
+            tuple(params),
+        ).fetchall()
+        return [_row_to_lead(row) for row in rows]
+
+    def search_leads(
+        self,
+        query: str,
+        *,
+        limit: int = 10,
+        crypto_or_kzt_only: bool = False,
+    ) -> list[Lead]:
+        """Case-insensitive parameterized search across title, text, stack, budget, and source."""
+        cleaned = (query or "").strip()
+        if not cleaned:
+            return []
+        lim = max(1, min(100, int(limit)))
+        escaped = cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like_pattern = f"%{escaped}%"
+        extra = " AND (is_crypto_payment = 1 OR is_kzt_payment = 1)" if crypto_or_kzt_only else ""
+        rows = self._conn.execute(
+            f"""
+            SELECT * FROM leads
+            WHERE (
+                title LIKE ? ESCAPE '\\'
+                OR text LIKE ? ESCAPE '\\'
+                OR stack_json LIKE ? ESCAPE '\\'
+                OR budget LIKE ? ESCAPE '\\'
+                OR source_key LIKE ? ESCAPE '\\'
+            ){extra}
+            ORDER BY is_kzt_payment DESC, is_crypto_payment DESC, relevance_score DESC, id DESC
+            LIMIT ?
+            """,
+            (like_pattern, like_pattern, like_pattern, like_pattern, like_pattern, lim),
+        ).fetchall()
+        return [_row_to_lead(row) for row in rows]
+
+    def list_recent_top_leads(
+        self,
+        *,
+        hours: int = 24,
+        limit: int = 10,
+        status: LeadStatus | None = None,
+    ) -> list[Lead]:
+        """Return top recent leads from the last `hours` prioritized by KZT -> Crypto -> score."""
+        cutoff_iso = (_utc_now() - timedelta(hours=max(1, int(hours)))).isoformat()
+        lim = max(1, min(100, int(limit)))
+        clauses = ["created_at >= ?"]
+        params: list[object] = [cutoff_iso]
+        if status is not None:
+            _validate_status(status)
+            clauses.append("status = ?")
+            params.append(status)
+        params.append(lim)
+        where_sql = " AND ".join(clauses)
+        rows = self._conn.execute(
+            f"""
+            SELECT * FROM leads
+            WHERE {where_sql}
+            ORDER BY is_kzt_payment DESC, is_crypto_payment DESC, relevance_score DESC, id DESC
+            LIMIT ?
+            """,
             tuple(params),
         ).fetchall()
         return [_row_to_lead(row) for row in rows]

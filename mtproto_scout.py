@@ -118,7 +118,9 @@ ORDER_EXCL_RE = re.compile(
     r"хакатон|питчи|призовой\s+фонд|сертификат\s+jmix|сертификатом\s+cissp|следующими\s+сертификатами|"
     r"проведения\s+тренинга|специалиста\s+по\s+антивирусу|видеомонтаж|моушн-дизайн|"
     r"таргетолог|рилсмейкер|дизайнер\s+карточек|инфографик|нужны\s+люди\s+на\s+работу|"
-    r"зп\s+\d+\$|online\s+paбota|\bкрипт(?:а|у|ы|ой|е|осигнал\w*|оарбитраж\w*|оскам\w*)\b|\bказино\b|\bставк[а-яё]*\s+на\s+спорт\b|\bбукмекер\w*|\bкаппер\w*|\bарбитраж\s+трафик\w*|\bнакрутк\w*|otc-партнер|"
+    r"зп\s+\d+\$|online\s+paбota|\bкрипто(?:сигнал\w*|арбитраж\w*|скам\w*|обмен\w*)\b|"
+    r"\b(?:сигнал\w*\s+крипт\w*|арбитраж\s+крипт\w*|крипт\w*\s+сигнал\w*)\b|"
+    r"\bказино\b|\bставк[а-яё]*\s+на\s+спорт\b|\bбукмекер\w*|\bкаппер\w*|\bарбитраж\s+трафик\w*|\bнакрутк\w*|otc-партнер|"
     r"здравстуйте,\s*могу\s+помочь|по\s+боту\s+с\s+оплатой\s+и\s+доступом\s+в\s+клуб|"
     r"бот-антиреклама\s+для\s+вашей\s+группы|нужен\s+бот\s+или\s+сайт\s*—\s*но\s+нет\s+времени)",
     re.IGNORECASE,
@@ -547,6 +549,14 @@ def is_real_client_order(text: str) -> bool:
         return False
     if ORDER_EXCL_RE.search(text) or ORDER_SELF_START_RE.search(text):
         return False
+    try:
+        from payment_policy import detect_legal_docs_requirement
+
+        has_legal_docs, _ = detect_legal_docs_requirement(text)
+        if has_legal_docs:
+            return False
+    except Exception:
+        pass
     if not ORDER_NEED_RE.search(text):
         return False
     if not ORDER_DEV_RE.search(text):

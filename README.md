@@ -1,34 +1,60 @@
-# tg-scout — Контур 2 (MTProto / Kurigram, read-only)
+# tg-scout v2 — Мультиконтурный Радар Заказов
 
-Лёгкий read-only скрипт для:
-1. Чтения последних 100 сообщений в 10 приоритетных чатах (без рассылки, без автоподписки, паузы 2–5 сек, обработка `FloodWait`) с подсчётом доли заказов по маркерам и 3 свежими примерами → `chats_audit.json`.
-2. Вызова `channels.getChannelRecommendations` для `@Vakansii_TehSpecialists`, `@job_developer`, `@program_job` → `recommended_channels.json` (для последующей проверки через `/s/`).
+`tg-scout` — это профессиональный инструмент для автоматизированного поиска и фильтрации IT-заказов, фриланса и крипто-баунти. Радар объединяет 6 независимых источников, обеспечивая сверхбыстрый отбор лидов без бюрократии.
 
-## Файлы
-- `mtproto_scout.py` — основной скрипт
-- `.env.example` — шаблон переменных окружения
-- `low_density_watch.txt` — каналы с низкой плотностью (1/10)
-- `channels.md` / `channels.json` — отобранные каналы и `chats_to_check_later`
-- `skipped.txt` — отсеянные адреса
+## 1. Контуры Источников (6 направлений)
 
-## Установка и запуск
+Мы мониторим заказы в реальном времени:
+1. **`superteam`**: Superteam Earn (Solana, TON, USDC, USDG, SOL).
+2. **`github`**: Поиск по тегам Algora, Opire, `bounty` (включая `ton-society/grants-and-bounties`).
+3. **`rss`**: Агрегаторы Freelancehunt, FL.ru, CryptoJobsList, WeWorkRemotely, RemoteOK, Remotive.
+4. **`tg_web`**: 15 публичных TG-каналов (через `t.me/s/` без MTProto-авторизации).
+5. **`telegram`**: MTProto-мониторинг закрытых IT/KZ чатов (`itmankz`, `freelance_chat_it`).
+6. **`reddit`**: Мониторинг профильных сабреддитов (`forhire`, `Jobs4Bitcoins`).
 
+## 2. Философия Оплаты и Анти-Бюрократия
+
+Радар настроен на максимальную скорость выплат. Все предложения с бюрократическими барьерами автоматически получают 0 баллов (`NO_LEGAL_DOCS_ONLY=1`).
+
+* **Приоритет (Welcome):** Криптовалюта (USDT, USDC, USDG, TON, SOL, BTC, ETH) — прямые переводы на кошелек без KYC. Валюта Казахстана (KZT / ₸) — прямые переводы на Kaspi Gold, Halyk, Freedom, Forte, Jusan.
+* **Жесткий стоп-лист:** `ИП`, `ТОО`, `ООО`, `самозанятость`, `БИН`, `ЭСФ`, `АВР`, `ГПХ`, `ТК РК` / `ТК РФ`, `безнал`, `НДС`, `KYC`, `HR`. 
+* *Примечание:* Мы принимаем лиды с пометкой `без ИП`, `без договора` или `no KYC`.
+
+## 3. Архитектура и Модули
+
+Система v2 включает:
+- `payment_policy.py` & `budget_intelligence.py`: Анализ доходности.
+- `dedup_engine.py` & `contact_extractor.py`: Устранение дублей и извлечение контактов.
+- `kzt_kz_sources.py`: Специализированный фильтр для KZ-рынка.
+- `reply_composer.py`: Генерация шаблонов откликов.
+- `source_health.py`: Мониторинг работоспособности каналов.
+
+## 4. Команды Telegram Бота
+
+- `/scan` — запуск сканирования выбранного контура.
+- `/filters` — управление параметрами поиска.
+- `/nodocs` — статус анти-бюрократического фильтра.
+- `/search <запрос>` — поиск по истории базы.
+- `/digest` — сводка лучших заказов.
+- `/health` — проверка здоровья всех источников.
+- `/export` — выгрузка лидов.
+- *Inline-кнопка:* `🚫 ИП/Доки` — мгновенная блокировка лида.
+
+## 5. CLI и Разработка
+
+Используйте инструменты для отладки:
 ```bash
-cd ~/projects/tg-scout
-python3 -m venv .venv
-source .venv/bin/activate
-pip install kurigram tgcrypto
+# Запуск сканирования
+python live_radar_scan.py --sources superteam,tg_web,github,rss --use-llm
 
-cp .env.example .env
-# заполни TG_API_ID и TG_API_HASH в .env (my.telegram.org)
+# Аудит качества источников
+python audit_sources.py --json-out audit_report.json
 
-python3 mtproto_scout.py
+# Бенчмарк работы радара
+python radar_benchmark.py --json-out benchmark_report.json
+
+# Запуск тестов
+pytest -q
 ```
 
-Дополнительные флаги:
-- `python3 mtproto_scout.py --only-chats` — проверить только 10 приоритетных чатов (`chats_audit.json`)
-- `python3 mtproto_scout.py --only-recs` — забрать только рекомендации каналов (`recommended_channels.json`)
-- `python3 mtproto_scout.py --search-channels` — глобальный поиск каналов через `messages.searchGlobal` (`broadcasts_only=True`, паузы 3–6 сек, исключает `skipped.txt` и `exchange_feeds.txt`) → `search_found_channels.json`
-- `python3 mtproto_scout.py --search-hashtags` — поиск каналов по хештегам через `channels.SearchPosts(hashtag=...)` (за последние 45 дней, паузы 3–5 сек, обработка `FloodWait` и `PREMIUM_ACCOUNT_REQUIRED`) → `hashtag_found_channels.json`
-- `python3 mtproto_scout.py --search-hashtags --hashtags tag1,tag2` — то же самое со своими хештегами (можно без `#`)
-- `python3 mtproto_scout.py --dump-candidates` — выгрузить последние 300 сообщений из `@itmankz`, `@it_freelance`, `@freelance_chat_it`, `@python_zakazy`, `@js_freelance` (с `NFKC`-нормализацией, фильтром шума и проверкой прямых `@контактов`) → `chats_candidates.json`
+*Разработано для автономной работы в условиях параллельных build-swarm систем.*

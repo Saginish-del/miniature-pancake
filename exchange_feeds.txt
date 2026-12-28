@@ -1,3 +1,15 @@
-# Агрегаторы заказов с бирж (Kwork / внешние прокладки, отдельно от каналов с прямым @контактом)
-@workmasterIT — агрегатор Kwork (ссылки на intwork.top/<id>, 13/15 релевантных заказов, last=2026-12-20, subs=662)
-@zablik_orders — fresh (last=2026-12-20, subs=202, title=Заказы для фрилансеров · Зяблик)
+# Verified LIVE External Feeds & API Endpoints (2026-12-28)
+# Superteam Earn
+https://earn.superteam.fun/api/listings/?take=30&type=bounty
+
+# Freelance & RSS feeds
+https://freelancehunt.com/projects.rss
+https://www.fl.ru/rss/all.xml?category=5
+https://www.fl.ru/rss/all.xml?category=2
+https://cryptojobslist.com/rss
+https://weworkremotely.com/categories/remote-programming-jobs.rss
+https://remoteok.com/api?tag=dev
+https://remotive.com/api/remote-jobs?category=software-dev&limit=25
+
+# GitHub Issues
+https://api.github.com/repos/ton-society/grants-and-bounties/issues?state=open&per_page=25

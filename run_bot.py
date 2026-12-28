@@ -52,7 +52,8 @@ async def async_main(args: argparse.Namespace) -> int:
     session_file = Path(f"{config.session_path}.session")
     if config.telegram_enabled and not session_file.exists():
         logging.warning(
-            "Файл сессии Kurigram не найден по пути %s — перед сканированием TG убедитесь, что сессия авторизована.",
+            "Файл сессии Kurigram не найден по пути %s — если Telegram-каналы не будут сканироваться, "
+            "убедитесь, что TG_WEB_ENABLED=1.",
             session_file,
         )
 
@@ -64,12 +65,15 @@ async def async_main(args: argparse.Namespace) -> int:
         if args.check:
             stats = storage.get_stats()
             logging.info(
-                "Self-check OK | tg=%s (session_exists=%s, channels=%d) | reddit=%s (%d) | "
-                "github=%s (queries=%d, repos=%d) | rss=%s (%d) | min_budget=$%.0f | "
+                "Self-check OK | tg=%s (session_exists=%s, channels=%d) | tg_web=%s (%d) | "
+                "reddit=%s (%d) | github=%s (queries=%d, repos=%d) | rss=%s (%d) | "
+                "superteam=%s (%d) | min_budget=$%.0f | no_legal_docs=%s | "
                 "auto_draft=%s | db=%s (leads=%d) | router=%s",
                 config.telegram_enabled,
                 session_file.exists(),
                 len(config.channels),
+                config.tg_web_enabled,
+                len(config.tg_web_channels),
                 config.reddit_enabled,
                 len(config.reddit_subreddits),
                 config.github_enabled,
@@ -77,7 +81,10 @@ async def async_main(args: argparse.Namespace) -> int:
                 len(config.github_repos),
                 config.rss_enabled,
                 len(config.rss_feeds),
+                config.superteam_enabled,
+                len(config.superteam_targets),
                 config.min_budget_usd,
+                config.no_legal_docs_only,
                 config.auto_draft_enabled,
                 config.db_path,
                 stats.total,
@@ -86,15 +93,19 @@ async def async_main(args: argparse.Namespace) -> int:
             return 0
 
         logging.info(
-            "Запуск Radar Bot | admin_chat_id=%s | tg=%s (%ds) | ext=%ds | reddit=%s | github=%s | rss=%s | router=%s",
+            "Запуск Radar Bot | admin_chat_id=%s | tg=%s (session_exists=%s) | tg_web=%s | "
+            "ext=%ds | reddit=%s | github=%s | rss=%s | superteam=%s | router=%s | no_legal_docs=%s",
             config.admin_chat_id,
             config.telegram_enabled,
-            config.poll_interval_sec,
+            session_file.exists(),
+            config.tg_web_enabled,
             config.external_poll_interval_sec,
             config.reddit_enabled,
             config.github_enabled,
             config.rss_enabled,
+            config.superteam_enabled,
             config.router_url,
+            config.no_legal_docs_only,
         )
         await bot_app.run()
         return 0

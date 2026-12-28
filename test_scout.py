@@ -289,10 +289,33 @@ class TestScoutServiceAsync(unittest.IsolatedAsyncioTestCase):
             async def __aexit__(self, exc_type, exc, tb):
                 return False
 
+        class StubFilter:
+            async def analyze_posts_batch_async(self, posts, **kwargs):
+                from contracts import PostFilterResult
+                return [
+                    PostFilterResult(
+                        is_order=True,
+                        relevance_score=90,
+                        category="bots",
+                        title="Telegram-бот на Python (aiogram)",
+                        budget="150 000 ₸",
+                        stack=["python", "aiogram"],
+                        contact="@customer_kz",
+                        reason="clear client order",
+                        used_llm=True,
+                    )
+                    for _ in posts
+                ]
+
         cfg = BotConfig(tg_api_id=12345, tg_api_hash="test_hash")
         storage = LeadStorage(":memory:")
         self.addCleanup(storage.close)
-        service = ScoutService(config=cfg, storage=storage, client_factory=DummyClient)
+        service = ScoutService(
+            config=cfg,
+            storage=storage,
+            client_factory=DummyClient,
+            post_filter=StubFilter(),
+        )
 
         with patch("scout_service.dump_candidates", new=AsyncMock(return_value=fake_dump)):
             report1 = await service.scan_once()

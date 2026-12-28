@@ -26,8 +26,15 @@ from contracts import (
     PostFilterResult,
     SOURCE_GITHUB,
     SOURCE_REDDIT,
+    SOURCE_SUPERTEAM,
     SOURCE_TELEGRAM,
+    SOURCE_TG_WEB,
     SourceType,
+)
+from payment_policy import (
+    detect_crypto_payment_extended,
+    detect_kzt_payment_extended,
+    detect_legal_docs_requirement,
 )
 
 NOT_SPECIFIED = "не указан"
@@ -35,7 +42,9 @@ CONTACT_FALLBACK = "в посте (см. ссылку)"
 MAX_DRAFT_REPLY_CHARS = 240
 
 _KZT_PAYMENT_RE = re.compile(
-    r"(?:₸|\bтенге\b|\bkzt\b|\bkaspi\b|\bкаспи\b|"
+    r"(?:₸|\bтенге\b|\bkzt\b|\bkaspi\b|\bкаспи\b|\bhalyk\b|\bхалык\b|"
+    r"\bfreedom\s+bank\b|\bфридом\s+банк\b|\bforte\s+bank\b|\bфорте\s+банк\b|"
+    r"\bjusan\b|\bжусан\b|\bцентркредит\b|"
     r"\d[\d\s.,]*[кk]?\s*тг\b|"
     r"\b(?:оплат[аыеу]|бюджет|цена|стоимость|перевод)\s+(?:в\s+)?тг\b)",
     re.IGNORECASE,
@@ -43,10 +52,11 @@ _KZT_PAYMENT_RE = re.compile(
 
 
 def detect_kzt_payment(text: str) -> bool:
-    """Detect whether text mentions payment in KZT / Kaspi (ignoring bare 'тг' = Telegram)."""
+    """Detect whether text mentions payment in KZT / Kaspi / Halyk / Freedom (ignoring bare 'тг' = Telegram)."""
     if not text:
         return False
-    return bool(_KZT_PAYMENT_RE.search(text))
+    is_kzt, _ = detect_kzt_payment_extended(text)
+    return bool(is_kzt or _KZT_PAYMENT_RE.search(text))
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +192,13 @@ def detect_crypto_payment(text: str, source_key: str = "") -> tuple[bool, list[s
             else:
                 if pattern.search(text):
                     _add(method)
+
+    if text or src_low:
+        ext_crypto, ext_methods = detect_crypto_payment_extended(text or "", source_key=source_key)
+        for m in ext_methods:
+            _add(m)
+        if ext_crypto and not methods:
+            _add("crypto")
 
     return (bool(methods), methods)
 
@@ -745,18 +762,20 @@ def detect_lead_language(
     text: str,
     source_type: SourceType | str = SOURCE_TELEGRAM,
 ) -> Literal["ru", "en"]:
-    """Detect draft reply language strictly by source type, with script ratio fallback for RSS."""
+    """Detect draft reply language by source type, with script ratio fallback for RSS/TG Web."""
     stype = str(source_type or SOURCE_TELEGRAM).strip().lower()
-    if stype in (SOURCE_REDDIT, SOURCE_GITHUB):
+    if stype in (SOURCE_REDDIT, SOURCE_GITHUB, SOURCE_SUPERTEAM):
         return "en"
     if stype == SOURCE_TELEGRAM:
         return "ru"
 
-    # RSS or any other source: check Cyrillic share among alphabetic chars
+    # RSS, TG Web, or any other source: check Cyrillic share among alphabetic chars
     cyr = len(_CYRILLIC_RE.findall(text or ""))
     lat = len(_LATIN_RE.findall(text or ""))
     total = cyr + lat
     if total > 0 and (cyr / total) >= 0.25:
+        return "ru"
+    if stype == SOURCE_TG_WEB and total == 0:
         return "ru"
     return "en"
 
@@ -786,20 +805,37 @@ def analyze_lead_text(
     )
     relevance_score = compute_relevance_score(text, stack=stack)
     is_crypto, payment_methods = detect_crypto_payment(text, source_key=source_key or chat_username)
+    is_kzt, kzt_methods = detect_kzt_payment_extended(text)
+    for km in kzt_methods:
+        if km not in payment_methods:
+            payment_methods.append(km)
+
+    requires_legal_docs, legal_docs_reason = detect_legal_docs_requirement(text)
+    if requires_legal_docs:
+        relevance_score = 0
+    else:
+        if is_kzt:
+            relevance_score = min(100, relevance_score + 15)
+        if is_crypto:
+            relevance_score = min(100, relevance_score + 12)
+
     return LeadAnalysis(
         budget=budget,
         stack=stack,
         contact=contact,
         relevance_score=relevance_score,
         is_crypto_payment=is_crypto,
+        is_kzt_payment=is_kzt,
         payment_methods=payment_methods,
         budget_usd=budget_usd,
         is_hourly_budget=is_hourly,
+        requires_legal_docs=requires_legal_docs,
+        legal_docs_reason=legal_docs_reason,
     )
 
 
 def enrich_lead(lead: Lead) -> Lead:
-    """Populate extracted stack, relevance score, budget, crypto, language, and contact on a Lead."""
+    """Populate extracted stack, relevance score, budget, crypto, KZT, language, and contact on a Lead."""
     analysis = analyze_lead_text(
         lead.text,
         sender_username=lead.sender_username,
@@ -814,7 +850,7 @@ def enrich_lead(lead: Lead) -> Lead:
         lead.budget = analysis.budget
     if analysis.contact != CONTACT_FALLBACK or not (lead.contact or "").strip() or lead.contact == NOT_SPECIFIED:
         lead.contact = analysis.contact
-    lead.is_kzt_payment = bool(lead.is_kzt_payment or detect_kzt_payment(lead.text))
+    lead.is_kzt_payment = bool(lead.is_kzt_payment or analysis.is_kzt_payment or detect_kzt_payment(lead.text))
     lead.is_crypto_payment = bool(lead.is_crypto_payment or analysis.is_crypto_payment)
 
     merged_methods: list[str] = []
@@ -857,6 +893,17 @@ def _clamp_reply(text: str, max_len: int = MAX_DRAFT_REPLY_CHARS) -> str:
 
 def build_fallback_draft_reply(lead: Lead) -> str:
     """Build a short, natural bilingual draft reply (<= 240 chars) without calling an LLM."""
+    try:
+        from order_heuristics import classify_order_niche
+        from reply_composer import compose_smart_reply
+
+        niche = classify_order_niche(lead.text or "", stack=lead.stack or ())
+        composed = compose_smart_reply(lead, niche=niche)
+        if composed and composed.strip():
+            return _clamp_reply(composed, MAX_DRAFT_REPLY_CHARS)
+    except Exception:
+        pass
+
     lang = lead.language if lead.language in ("ru", "en") else detect_lead_language(
         lead.text, source_type=lead.source_type
     )
@@ -870,8 +917,13 @@ def build_fallback_draft_reply(lead: Lead) -> str:
                 f"Hi! I can pick this up and open a clean PR — experienced with {stack_phrase}. "
                 f"Okay if I take it? Happy to share a quick plan first."
             )
+        elif stype == SOURCE_SUPERTEAM:
+            reply = (
+                f"Hi! Experienced with {stack_phrase} and Web3 tooling. "
+                f"Ready to build and submit cleanly — happy to clarify any edge cases."
+            )
         elif stype == SOURCE_REDDIT:
-            pay_note = " Crypto payment (no KYC) works great." if lead.is_crypto_payment else ""
+            pay_note = " Crypto (USDT/USDC/TON, no KYC) works great." if lead.is_crypto_payment else ""
             reply = (
                 f"Hi! I have solid experience with {stack_phrase} and can start right away. "
                 f"Send over the details or repo and I'll give a quick timeline.{pay_note}"
@@ -885,9 +937,15 @@ def build_fallback_draft_reply(lead: Lead) -> str:
         return _clamp_reply(reply, MAX_DRAFT_REPLY_CHARS)
 
     stack_phrase = ", ".join(tags[:3]) if tags else "Python, Go и автоматизация"
+    if lead.is_kzt_payment:
+        pay_note = " Оплата в тенге / на Kaspi подходит, стартую сразу."
+    elif lead.is_crypto_payment:
+        pay_note = " Оплата в крипте (USDT/TON) подходит, стартую сразу."
+    else:
+        pay_note = " Сразу оценю сроки и бюджет."
     reply = (
         f"Добрый день! Готов взять задачу — есть опыт с {stack_phrase}. "
-        f"Подскажите, есть ли ТЗ и желаемые сроки? Сразу оценю бюджет и этапы."
+        f"Подскажите, есть ли ТЗ?{pay_note}"
     )
     return _clamp_reply(reply, MAX_DRAFT_REPLY_CHARS)
 
@@ -972,7 +1030,7 @@ def _build_prompt(lead: Lead) -> str:
         else:
             platform = "short client message"
             goal = "show relevant stack experience, readiness to start immediately, and ask for specs/timeline"
-        crypto_note = "Mention crypto payment without KYC is fine." if lead.is_crypto_payment else ""
+        crypto_note = "Mention crypto payment (USDT/USDC/TON, no KYC) is fine." if lead.is_crypto_payment else ""
         return (
             "You are an experienced Python / Go / Android developer "
             "(Telegram bots, scrapers, automation, APIs, CLI tools).\n"
@@ -985,12 +1043,18 @@ def _build_prompt(lead: Lead) -> str:
             f"Post:\n{lead.text.strip()[:2000]}"
         )
 
+    pay_hint = ""
+    if lead.is_kzt_payment:
+        pay_hint = "Упомяни, что удобна оплата в тенге / на Kaspi без лишней бюрократии.\n"
+    elif lead.is_crypto_payment:
+        pay_hint = "Упомяни, что удобна прямая оплата криптой (USDT/TON) без бюрократии.\n"
+
     return (
         "Ты — опытный Python / Go / Android-разработчик "
         "(Telegram-боты, парсеры, автоматизация, API).\n"
         "Напиши короткий (2–3 предложения, НЕ БОЛЕЕ 230 символов, без воды, канцелярита и шаблонов) "
-        "персонализированный отклик на заказ в Telegram.\n"
-        "Упомяни релевантный опыт по задаче и предложи обсудить ТЗ, сроки и стоимость.\n"
+        "персонализированный отклик на заказ.\n"
+        f"Упомяни релевантный опыт по задаче и предложи обсудить ТЗ, сроки и стоимость.\n{pay_hint}"
         "Ответь только текстом самого отклика, без кавычек и пояснений.\n\n"
         f"Стек/теги: {stack_hint}\n"
         f"Бюджет в объявлении: {budget_hint}\n"
@@ -1234,9 +1298,9 @@ def apply_filter_result_to_lead(lead: Lead, result: PostFilterResult) -> Lead:
     if res_contact and res_contact not in (NOT_SPECIFIED, CONTACT_FALLBACK):
         if res_contact.lstrip("@").lower() != chat_low:
             lead.contact = res_contact
-    elif not (lead.contact or "").strip() or lead.contact == NOT_SPECIFIED:
+    if not (lead.contact or "").strip() or lead.contact == NOT_SPECIFIED:
         lead.contact = CONTACT_FALLBACK
-    elif lead.contact.lstrip("@").lower() == chat_low and chat_low:
+    elif chat_low and lead.contact.lstrip("@").lower() == chat_low:
         lead.contact = CONTACT_FALLBACK
 
     existing_stack = [s.strip().lower() for s in (lead.stack or []) if s.strip()]

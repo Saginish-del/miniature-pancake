@@ -8,6 +8,11 @@ import urllib.request
 import urllib.error
 from datetime import datetime, timezone
 
+try:
+    import payment_policy
+except ImportError:
+    payment_policy = None
+
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
 IGNORE_HANDLES = {
@@ -71,7 +76,6 @@ def check_channel(username: str, max_posts: int = 12, timeout: int = 12) -> dict
     # Check if redirected away from /s/ (often a group/chat, personal account, bot, or non-existent)
     is_s_page = ("tgme_channel_history" in body) or ("tgme_widget_message_wrap" in body)
     if not is_s_page:
-        # Check if it's a group/chat/user/bot via plain t.me/<username>
         title_m = re.search(r'<div class="tgme_page_title"[^>]*>\s*<span[^>]*>(.*?)</span>', body, flags=re.S)
         extra_m = re.search(r'<div class="tgme_page_extra"[^>]*>(.*?)</div>', body, flags=re.S)
         desc_m = re.search(r'<div class="tgme_page_description"[^>]*>(.*?)</div>', body, flags=re.S)
@@ -87,15 +91,7 @@ def check_channel(username: str, max_posts: int = 12, timeout: int = 12) -> dict
             kind = "user_or_no_preview"
         elif "If you have Telegram" in body and not title:
             kind = "not_found"
-        return {
-            "username": username,
-            "status": "no_s_feed",
-            "kind": kind,
-            "final_url": final_url,
-            "title": title,
-            "extra": extra,
-            "desc": desc[:250],
-        }
+        return {"username": username, "status": "no_s_feed", "kind": kind, "final_url": final_url, "title": title, "extra": extra, "desc": desc[:250]}
 
     title_m = re.search(r'<div class="tgme_channel_info_header_title"[^>]*>\s*<span[^>]*>(.*?)</span>', body, flags=re.S)
     desc_m = re.search(r'<div class="tgme_channel_info_description"[^>]*>(.*?)</div>', body, flags=re.S)
@@ -103,7 +99,6 @@ def check_channel(username: str, max_posts: int = 12, timeout: int = 12) -> dict
     desc = clean_html(desc_m.group(1)) if desc_m else ""
     subs = parse_subscribers(body)
 
-    # Split messages
     blocks = body.split('tgme_widget_message_wrap')
     posts = []
     all_links = set()
@@ -119,11 +114,7 @@ def check_channel(username: str, max_posts: int = 12, timeout: int = 12) -> dict
         if raw_txt:
             for u in extract_mentions_and_links(raw_txt, username):
                 all_links.add(u)
-        posts.append({
-            "id": post_id_m.group(1) if post_id_m else "",
-            "date": dt,
-            "text": txt[:300],
-        })
+        posts.append({"id": post_id_m.group(1) if post_id_m else "", "date": dt, "text": txt[:300]})
 
     if desc_m:
         for u in extract_mentions_and_links(desc_m.group(1), username):
@@ -131,17 +122,19 @@ def check_channel(username: str, max_posts: int = 12, timeout: int = 12) -> dict
 
     recent_posts = posts[-max_posts:]
     last_date = recent_posts[-1]["date"] if recent_posts else ""
-    return {
-        "username": username,
-        "status": "ok",
-        "title": title,
-        "subscribers": subs,
-        "description": desc[:300],
-        "post_count_in_page": len(posts),
-        "last_date": last_date,
-        "recent_posts": recent_posts,
-        "mentions": sorted(all_links),
+
+    res = {
+        "username": username, "status": "ok", "title": title, "subscribers": subs,
+        "description": desc[:300], "post_count_in_page": len(posts), "last_date": last_date,
+        "recent_posts": recent_posts, "mentions": sorted(all_links)
     }
+
+    if payment_policy:
+        res["legal_docs_posts"] = sum(1 for p in recent_posts if payment_policy.detect_legal_docs_requirement(p["text"])[0])
+        res["kzt_posts"] = sum(1 for p in recent_posts if payment_policy.detect_kzt_payment_extended(p["text"])[0])
+        res["crypto_posts"] = sum(1 for p in recent_posts if payment_policy.detect_crypto_payment_extended(p["text"])[0])
+
+    return res
 
 if __name__ == "__main__":
     args = sys.argv[1:]
