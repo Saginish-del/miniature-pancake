@@ -25,9 +25,10 @@ from contracts import (
     ExternalSource,
 )
 
-_FL_RU_PROGRAMMING_RSS = "https://www.fl.ru/rss/all.xml?category=5"
-_FL_RU_SITES_RSS = "https://www.fl.ru/rss/all.xml?category=2"
-_FREELANCEHUNT_RSS = "https://freelancehunt.com/projects.rss"
+_HN_FREELANCE_FEED = (
+    "https://hn.algolia.com/api/v1/search_by_date"
+    "?query=%22SEEKING+FREELANCER%22&tags=comment&hitsPerPage=20"
+)
 _CRYPTOJOBSLIST_RSS = "https://cryptojobslist.com/rss"
 _TON_GRANTS_REPO = "ton-society/grants-and-bounties"
 
@@ -60,25 +61,23 @@ class RadarPreset:
 RADAR_PRESETS: dict[str, RadarPreset] = {
     "kz_kzt_focus": RadarPreset(
         name="kz_kzt_focus",
-        title="KZ / CIS (KZT & Kaspi)",
+        title="KZ / CIS (KZT & Kaspi — Direct Only)",
         description=(
-            "Kazakhstan & CIS freelance orders with direct KZT/Kaspi/card payments "
-            "and no formal LLC/contract requirements."
+            "Kazakhstan & CIS direct-contact freelance orders with KZT/Kaspi/Halyk "
+            "or crypto payouts and ZERO FL.ru/Kwork/KYC/ИП/ТОО walls."
         ),
-        sources=(SOURCE_TG_WEB, SOURCE_RSS),
+        sources=(SOURCE_TG_WEB,),
         tg_web_channels=(
             "kzfreelance",
-            "it_zakazy",
-            "workmasterit",
-            "zablik_orders",
+            "program_job",
+            "freelancetaverna",
+            "freeworkfeed",
+            "vakansii_tehspecialists",
+            "job_python",
         ),
         github_queries=(),
         github_repos=(),
-        rss_feeds=(
-            _FREELANCEHUNT_RSS,
-            _FL_RU_PROGRAMMING_RSS,
-            _FL_RU_SITES_RSS,
-        ),
+        rss_feeds=(),
         superteam_targets=(),
         min_score=70,
         min_budget_usd=25.0,
@@ -90,7 +89,7 @@ RADAR_PRESETS: dict[str, RadarPreset] = {
         title="Crypto Bounty Hunter (No-KYC)",
         description=(
             "Pure crypto-paid bounties and Web3 gigs across Superteam Earn, "
-            "GitHub bounty issues, TON grants, and crypto Telegram/RSS feeds."
+            "GitHub bounty issues, TON grants, and direct crypto Telegram/RSS feeds."
         ),
         sources=(SOURCE_SUPERTEAM, SOURCE_GITHUB, SOURCE_TG_WEB, SOURCE_RSS),
         tg_web_channels=(
@@ -128,24 +127,25 @@ RADAR_PRESETS: dict[str, RadarPreset] = {
     ),
     "python_bot_sniper": RadarPreset(
         name="python_bot_sniper",
-        title="Python / Bot / Scraper Sniper",
+        title="Python / Bot / Scraper Sniper (No-Docs)",
         description=(
             "High-velocity Python, aiogram/Telegram bot, parser/scraper, and "
-            "automation orders across TG Web, FL.ru, Freelancehunt, and GitHub."
+            "automation orders across direct-contact TG Web, HN Freelance, and GitHub."
         ),
         sources=(SOURCE_TG_WEB, SOURCE_RSS, SOURCE_GITHUB),
         tg_web_channels=(
-            "it_zakazy",
-            "workmasterit",
-            "zablik_orders",
             "kzfreelance",
             "job_python",
+            "program_job",
+            "freelancetaverna",
+            "freeworkfeed",
+            "vakansii_tehspecialists",
+            "normrabota",
         ),
         github_queries=(DEFAULT_GITHUB_QUERIES[1],),
         github_repos=(_TON_GRANTS_REPO,),
         rss_feeds=(
-            _FL_RU_PROGRAMMING_RSS,
-            _FREELANCEHUNT_RSS,
+            _HN_FREELANCE_FEED,
         ),
         superteam_targets=(),
         min_score=70,

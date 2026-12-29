@@ -17,8 +17,8 @@ class TestLLMFilterStrictRules(unittest.TestCase):
                 ok, reason = prefilter_post(text, min_chars=10, source_type=SOURCE_TELEGRAM)
                 self.assertFalse(ok)
                 self.assertTrue(
-                    reason.startswith("aggregator_stub:"),
-                    f"Expected aggregator_stub rejection, got {reason!r}",
+                    reason.startswith(("aggregator_stub:", "platform_kyc_wall:")),
+                    f"Expected aggregator_stub or platform_kyc_wall rejection, got {reason!r}",
                 )
 
     def test_disguised_hr_vacancies_rejected(self) -> None:

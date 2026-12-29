@@ -550,6 +550,14 @@ def is_real_client_order(text: str) -> bool:
     if ORDER_EXCL_RE.search(text) or ORDER_SELF_START_RE.search(text):
         return False
     try:
+        from docs_and_kyc_shield import inspect_docs_and_kyc
+
+        verdict = inspect_docs_and_kyc(text, strict_platform_wall=True)
+        if verdict.blocked:
+            return False
+    except Exception:
+        pass
+    try:
         from payment_policy import detect_legal_docs_requirement
 
         has_legal_docs, _ = detect_legal_docs_requirement(text)

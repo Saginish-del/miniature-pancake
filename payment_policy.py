@@ -14,6 +14,7 @@ from typing import Sequence
 
 __all__ = [
     "detect_legal_docs_requirement",
+    "detect_docs_or_kyc_wall",
     "detect_kzt_payment_extended",
     "detect_kzt_payment_bool",
     "detect_crypto_payment_extended",
@@ -42,7 +43,7 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             re.IGNORECASE,
         ),
     ),
-    # Self-employed / NPD status
+    # Self-employed / NPD status / Мой налог
     (
         "self_employed",
         re.compile(
@@ -50,6 +51,8 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"самозанят(?:ый|ая|ое|ые|ого|ой|ому|ым|ых|ость|ости|остью)"
             r"|статус\s+сз|оформлени[ея]\s+сз"
             r"|плательщик\s+нпд|по\s+нпд"
+            r"|мой\s+налог|чек\s+(?:из|через)\s+мой\s+налог"
+            r"|налоговый\s+режим|усн|енпф|осмс"
             rf"){_W_END}",
             re.IGNORECASE,
         ),
@@ -59,7 +62,7 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "accounting_docs",
         re.compile(
             rf"{_W_START}(?:"
-            r"эсф|авр|упд|эдо"
+            r"эсф|авр|эавр|снт|упд|эдо"
             r"|акт(?:ы|ов)?\s+выполненных\s+работ"
             r"|акт(?:ы)?\s+сдачи"
             r"|закрывающ(?:ие|их|ими)\s+документ(?:ы|ов|ами)"
@@ -67,7 +70,7 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"|сч[её]т-фактур[ауые]?"
             r"|выставить\s+сч[её]т"
             r"|сч[её]т\s+на\s+оплату"
-            r"|безнал(?:ичн(?:ый|ого|ому|ым|ом)\s+расч[её]т)?"
+            r"|безнал(?:ом|а|у|е|ичн(?:ый|ого|ому|ым|ом)\s+расч[её]т)?"
             r"|на\s+р\s*/\s*с"
             r"|на\s+р\.\s*с\."
             r"|расч[её]тн(?:ый|ого|ому|ым|ом)\s+сч[её]т[ауе]?"
@@ -119,6 +122,30 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             re.IGNORECASE,
         ),
     ),
+    # KYC-walled platform escrow / intermediaries (СБР, Сейф, Безопасная сделка, Solar Staff, Deel, Консоль.Про)
+    (
+        "platform_kyc_wall",
+        re.compile(
+            rf"{_W_START}(?:"
+            r"сбр|безопасн(?:ая|ой|ую)\s+сделк[аиеуой]"
+            r"|через\s+(?:сейф|сбр|kwork|кворк|fl\.ru|фл\.ру|freelancehunt|upwork|апворк|fiverr|deel|solar\s*staff|солар\s*стафф|easystaff|консоль\.?про)"
+            r"|выплат[аы]\s+через\s+(?:deel|solar\s*staff|easystaff|консоль\.?про|jump\.finance)"
+            rf"){_W_END}",
+            re.IGNORECASE,
+        ),
+    ),
+    # Passport / ID / security clearance requirements (RU / KZ)
+    (
+        "passport_id_required",
+        re.compile(
+            rf"{_W_START}(?:"
+            r"скан\s+паспорт[ауе]?|паспортн(?:ые|ых)\s+данн(?:ые|ых)"
+            r"|удостоверени[ея]\s+личности|фото\s+(?:паспорт[ау]|удостоверени[яе])"
+            r"|проверк[аиу]\s+сб|служб[аыуе]\s+безопасности|справк[аиу]\s+о\s+несудимости"
+            rf"){_W_END}",
+            re.IGNORECASE,
+        ),
+    ),
     # English tax forms / invoices (NOTE: plain "PayPal invoice" intentionally excluded)
     (
         "tax_form_or_invoice",
@@ -161,20 +188,27 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
-# Negation patterns checked around each match (40 chars before, 28 chars after).
+# Linear, ReDoS-safe negation patterns checked around each match (44 chars before, 28 chars after).
+_CLAUSE_BREAK_RE = re.compile(r"[.;!?\n\r()]")
+_POSITIVE_OVERRIDE_RE = re.compile(
+    rf"(?:,|;)\s*(?:но|однако|при\s+этом|but|however)?\s*(?:нуж(?:ен|на|но|ны)|требу(?:ется|ются)|обязател(?:ен|ьна|ьно|ьны)|только|need|require|must)",
+    re.IGNORECASE,
+)
+
 _NEGATION_BEFORE_RE = re.compile(
-    r"(?:^|[.,;!?\n\r(])\s*(?:.*?\s+)?"
-    r"(?:"
-    r"без\s+(?:(?:оформления|открытия|регистрации|ип|тоо|ооо|самозанятости|сз|договора|документов|доков|бюрократии|kyc|верификации|эсф|авр|актов|печати|ндс)\s*(?:,|/|и|или)?\s*)*"
-    r"|не\s+(?:нужн[оы]|нужен|нужна|требуется|требуются|обязател[еьн][ноы]?|обязателен|обязательна)\s+"
-    r"|without\s+(?:any\s+|a\s+)?"
-    r"|no\s+(?:need\s+for\s+|formal\s+)?"
-    r")$",
+    rf"{_W_START}(?:"
+    r"без"
+    r"|не\s+(?:нужн[оы]|нужен|нужна|требуется|требуются|обязател[еьн][ноы]?|обязателен|обязательна|через)"
+    r"|не(?=\s*$)"
+    r"|without"
+    r"|no\s+(?:need\s+for|formal)"
+    r"|no"
+    rf"){_W_END}",
     re.IGNORECASE,
 )
 
 _NEGATION_AFTER_RE = re.compile(
-    r"^\s*(?:[,-]?\s*)?(?:"
+    r"^\s{0,4}(?:[,-]?\s{0,4})?(?:"
     r"не\s+нуж(?:ен|на|но|ны)"
     r"|не\s+требу(?:ется|ются)"
     r"|не\s+обязател(?:ен|ьна|ьно|ьны)"
@@ -185,27 +219,34 @@ _NEGATION_AFTER_RE = re.compile(
 
 _EXPLICIT_NEGATION_PHRASES_RE = re.compile(
     rf"{_W_START}(?:"
-    r"без\s+(?:ип|тоо|ооо|самозанятости|сз|договора|документов|доков|бюрократии|оформления|kyc|верификации|эсф|авр)"
-    r"|(?:ип|тоо|ооо|договор|документы)\s+не\s+(?:нужен|нужно|нужны|требуется|требуются)"
+    r"без\s+(?:ип|тоо|ооо|самозанятости|сз|договора|договоров|документов|доков|бюрократии|оформления|kyc|верификации|эсф|авр|сбр|сейфа|паспорта)"
+    r"|(?:ип|тоо|ооо|договор|документы|сбр|паспорт)\s+не\s+(?:нужен|нужно|нужны|требуется|требуются)"
     r"|no\s+(?:kyc|contract|legal\s+entity|paperwork|invoice|tax\s+form)"
-    r"|without\s+kyc"
+    r"|without\s+(?:kyc|contract|paperwork|verification)"
     rf"){_W_END}",
     re.IGNORECASE,
 )
 
+_MAX_POLICY_SCAN_CHARS = 6000
+
 
 def _is_match_negated(text: str, start: int, end: int) -> bool:
-    """Return True if the regex match at text[start:end] is explicitly negated."""
-    before = text[max(0, start - 40) : start]
+    """Return True if the regex match at text[start:end] is explicitly negated (linear, ReDoS-safe)."""
+    raw_before = text[max(0, start - 44) : start]
     after = text[end : min(len(text), end + 28)]
 
-    if _NEGATION_BEFORE_RE.search(before):
+    # Split at sentence/clause boundaries and never let negation cross ", но нужен/нужна/требуется".
+    before_clause = _CLAUSE_BREAK_RE.split(raw_before)[-1]
+    if _POSITIVE_OVERRIDE_RE.search(before_clause):
+        before_clause = before_clause.rsplit(",", 1)[-1]
+
+    if _NEGATION_BEFORE_RE.search(before_clause):
         return True
     if _NEGATION_AFTER_RE.search(after):
         return True
 
-    # Check paired phrase spanning immediately before + match, or match + immediately after.
-    local_before_match = text[max(0, start - 20) : end]
+    # Check immediate paired phrase without crossing a comma-override.
+    local_before_match = before_clause[-20:] + text[start:end]
     local_match_after = text[start : min(len(text), end + 24)]
     if _EXPLICIT_NEGATION_PHRASES_RE.search(local_before_match):
         return True
@@ -223,13 +264,55 @@ def detect_legal_docs_requirement(text: str) -> tuple[bool, str]:
     if not text:
         return False, ""
 
+    bounded = re.sub(r"[ \t\r\f\v]{2,}", " ", text[: _MAX_POLICY_SCAN_CHARS * 2])[:_MAX_POLICY_SCAN_CHARS]
+    if not re.search(r"[A-Za-zА-Яа-яЁё0-9]", bounded):
+        return False, ""
+
     for reason_code, pattern in _LEGAL_RULES:
-        for match in pattern.finditer(text):
-            if _is_match_negated(text, match.start(), match.end()):
+        for match in pattern.finditer(bounded):
+            if _is_match_negated(bounded, match.start(), match.end()):
                 continue
             return True, reason_code
 
     return False, ""
+
+
+def detect_docs_or_kyc_wall(
+    text: str,
+    *,
+    title: str = "",
+    url: str = "",
+    contact: str = "",
+    outbound_urls: Sequence[str] = (),
+    source_key: str = "",
+    strict_platform_wall: bool = True,
+) -> tuple[bool, str, str]:
+    """Unified Anti-Documents & Anti-Platform-Wall check delegating to docs_and_kyc_shield.
+
+    Returns ``(blocked, category, reason)``.
+    """
+    try:
+        from docs_and_kyc_shield import inspect_docs_and_kyc
+
+        verdict = inspect_docs_and_kyc(
+            text,
+            title=title,
+            url=url,
+            contact=contact,
+            outbound_urls=outbound_urls,
+            source_key=source_key,
+            strict_platform_wall=strict_platform_wall,
+        )
+        if verdict.blocked:
+            return True, verdict.category, verdict.reason
+    except Exception:
+        pass
+
+    combined = f"{title}\n{text}" if title else text
+    req, reason = detect_legal_docs_requirement(combined)
+    if req:
+        return True, "legal_entity_or_tax_docs", reason
+    return False, "clean", ""
 
 
 # ---------------------------------------------------------------------------
@@ -255,6 +338,7 @@ _KZ_BANK_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("freedom", re.compile(rf"{_W_START}(?:freedom\s+bank|фридом\s+банк){_W_END}", re.IGNORECASE)),
     ("forte", re.compile(rf"{_W_START}(?:forte\s+bank|форте\s+банк){_W_END}", re.IGNORECASE)),
     ("jusan", re.compile(rf"{_W_START}(?:jusan|жусан){_W_END}", re.IGNORECASE)),
+    ("bereke", re.compile(rf"{_W_START}(?:bereke|береке){_W_END}", re.IGNORECASE)),
     ("bcc", re.compile(rf"{_W_START}(?:bcc|центркредит){_W_END}", re.IGNORECASE)),
 )
 
@@ -332,7 +416,7 @@ _CRYPTO_SIMPLE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 # Strict TON matchers (avoid "a ton of", "tons of", "python", "button", etc.)
 _TON_UPPER_RE = re.compile(r"\bTON\b")
-_TON_AMOUNT_RE = re.compile(r"\d+(?:[.,]\d+)?\s*ton\b", re.IGNORECASE)
+_TON_AMOUNT_RE = re.compile(r"\b\d{1,12}(?:[.,]\d{1,4})?\s*ton\b", re.IGNORECASE)
 _TON_CONTEXT_RE = re.compile(
     r"(?:\bton\b.{0,24}(?:wallet|coin|jetton|blockchain|telegram|usdt|оплата|крипт)"
     r"|(?:wallet|coin|jetton|blockchain|telegram|usdt|оплата|крипт).{0,24}\bton\b)",
@@ -342,7 +426,7 @@ _TON_CONTEXT_RE = re.compile(
 # Strict SOL matchers (avoid "solution", "solve", "solid", "console")
 _SOL_SOLANA_RE = re.compile(r"\bsolana\b", re.IGNORECASE)
 _SOL_UPPER_RE = re.compile(r"\bSOL\b")
-_SOL_AMOUNT_RE = re.compile(r"\d+(?:[.,]\d+)?\s*sol\b", re.IGNORECASE)
+_SOL_AMOUNT_RE = re.compile(r"\b\d{1,12}(?:[.,]\d{1,4})?\s*sol\b", re.IGNORECASE)
 
 
 def detect_crypto_payment_extended(

@@ -1,25 +1,22 @@
 {
-  "updated_at": "2026-12-28",
+  "updated_at": "2026-12-29",
   "policy": {
     "crypto_and_kzt_priority": true,
-    "no_legal_docs_only": true
+    "no_legal_docs_only": true,
+    "strict_platform_wall": true,
+    "purged_kyc_mirrors": ["it_zakazy", "zablik_orders", "workmasterit", "theyseeku", "job_developer"]
   },
   "channels": [
-    {"username": "it_zakazy", "url": "https://t.me/it_zakazy", "mode": "tg_web+mtproto", "active": true},
-    {"username": "zablik_orders", "url": "https://t.me/zablik_orders", "mode": "tg_web+mtproto", "active": true},
-    {"username": "workmasterit", "url": "https://t.me/workmasterit", "mode": "tg_web+mtproto", "active": true},
-    {"username": "theyseeku", "url": "https://t.me/theyseeku", "mode": "tg_web+mtproto", "active": true},
-    {"username": "normrabota", "url": "https://t.me/normrabota", "mode": "tg_web+mtproto", "active": true},
-    {"username": "job_developer", "url": "https://t.me/job_developer", "mode": "tg_web+mtproto", "active": true},
-    {"username": "program_job", "url": "https://t.me/program_job", "mode": "tg_web+mtproto", "active": true},
-    {"username": "remoteit", "url": "https://t.me/remoteit", "mode": "tg_web+mtproto", "active": true},
-    {"username": "freelancetaverna", "url": "https://t.me/freelancetaverna", "mode": "tg_web+mtproto", "active": true},
-    {"username": "job_python", "url": "https://t.me/job_python", "mode": "tg_web+mtproto", "active": true},
-    {"username": "vakansii_tehspecialists", "url": "https://t.me/vakansii_tehspecialists", "mode": "tg_web+mtproto", "active": true},
-    {"username": "freeworkfeed", "url": "https://t.me/freeworkfeed", "mode": "tg_web+mtproto", "active": true},
-    {"username": "cryptojobslist", "url": "https://t.me/cryptojobslist", "mode": "tg_web+mtproto", "active": true},
     {"username": "web3hiring", "url": "https://t.me/web3hiring", "mode": "tg_web+mtproto", "active": true},
     {"username": "kzfreelance", "url": "https://t.me/kzfreelance", "mode": "tg_web+mtproto", "active": true},
+    {"username": "program_job", "url": "https://t.me/program_job", "mode": "tg_web+mtproto", "active": true},
+    {"username": "freelancetaverna", "url": "https://t.me/freelancetaverna", "mode": "tg_web+mtproto", "active": true},
+    {"username": "vakansii_tehspecialists", "url": "https://t.me/vakansii_tehspecialists", "mode": "tg_web+mtproto", "active": true},
+    {"username": "freeworkfeed", "url": "https://t.me/freeworkfeed", "mode": "tg_web+mtproto", "active": true},
+    {"username": "job_python", "url": "https://t.me/job_python", "mode": "tg_web+mtproto", "active": true},
+    {"username": "normrabota", "url": "https://t.me/normrabota", "mode": "tg_web+mtproto", "active": true},
+    {"username": "remoteit", "url": "https://t.me/remoteit", "mode": "tg_web+mtproto", "active": true},
+    {"username": "cryptojobslist", "url": "https://t.me/cryptojobslist", "mode": "tg_web+mtproto", "active": true},
     {"username": "itmankz", "url": "https://t.me/itmankz", "mode": "mtproto_only", "active": true},
     {"username": "freelance_chat_it", "url": "https://t.me/freelance_chat_it", "mode": "mtproto_only", "active": true}
   ]

@@ -811,6 +811,21 @@ def analyze_lead_text(
             payment_methods.append(km)
 
     requires_legal_docs, legal_docs_reason = detect_legal_docs_requirement(text)
+    if not requires_legal_docs:
+        try:
+            from docs_and_kyc_shield import inspect_docs_and_kyc
+
+            shield = inspect_docs_and_kyc(
+                text,
+                contact=contact,
+                source_key=source_key or chat_username,
+                strict_platform_wall=True,
+            )
+            if shield.blocked:
+                requires_legal_docs = True
+                legal_docs_reason = f"{shield.category}:{shield.matched_signals[0]}" if shield.matched_signals else shield.category
+        except Exception:
+            pass
     if requires_legal_docs:
         relevance_score = 0
     else:

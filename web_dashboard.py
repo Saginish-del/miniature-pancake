@@ -30,7 +30,10 @@ from contracts import (
     STATUS_SKIPPED,
     VALID_STATUSES,
 )
+from direct_contact_verifier import verify_direct_contact
+from docs_and_kyc_shield import format_docs_shield_badge, inspect_docs_and_kyc
 from kzt_kz_sources import detect_kz_market_signal, format_kz_badge
+from payment_rails_classifier import classify_payment_rail
 from proposal_generator import generate_proposal_pack
 from storage import LeadStorage
 
@@ -39,6 +42,7 @@ __all__ = ["DashboardHTTPServer", "create_dashboard_server", "main"]
 _MAX_BODY_BYTES = 64 * 1024
 _LEAD_STATUS_RE = re.compile(r"^/api/leads/(\d+)/status$")
 _LEAD_PITCH_RE = re.compile(r"^/api/leads/(\d+)/pitch$")
+_LEAD_CRM_RE = re.compile(r"^/api/leads/(\d+)/crm$")
 
 
 def _parse_int(raw: str | None, default: int, *, minimum: int, maximum: int) -> int:
@@ -67,6 +71,26 @@ def _serialize_enriched_lead(lead: Lead) -> dict[str, Any]:
     kz_badge = format_kz_badge(kz_signal)
     if not kz_badge and lead.is_kzt_payment:
         kz_badge = "🇰🇿 KZ (KZT)"
+
+    docs_verdict = inspect_docs_and_kyc(
+        lead.text,
+        title=lead.title,
+        url=lead.msg_link,
+        contact=lead.contact,
+        source_key=lead.source_key,
+    )
+    rail_profile = classify_payment_rail(
+        f"{lead.title}\n{lead.text}",
+        url=lead.msg_link,
+        source_key=lead.source_key,
+    )
+    contact_report = verify_direct_contact(
+        lead.text,
+        url=lead.msg_link,
+        contact=lead.contact,
+        source_type=lead.source_type,
+        source_key=lead.source_key,
+    )
 
     pack = generate_proposal_pack(lead)
 
@@ -99,6 +123,15 @@ def _serialize_enriched_lead(lead: Lead) -> dict[str, Any]:
         "is_crypto_payment": bool(lead.is_crypto_payment),
         "is_kz_local": bool(kz_signal.is_kz_local or lead.is_kzt_payment),
         "kz_badge": kz_badge,
+        "docs_badge": format_docs_shield_badge(docs_verdict),
+        "docs_free_score": docs_verdict.docs_free_score,
+        "is_verified_no_docs": docs_verdict.is_verified_no_docs,
+        "payment_rail": rail_profile.rail,
+        "payment_rail_badge": rail_profile.badge,
+        "payment_friction": rail_profile.friction_score,
+        "has_direct_contact": contact_report.has_direct_contact,
+        "direct_channels": list(contact_report.direct_channels),
+        "reachability_score": contact_report.reachability_score,
         "payment_methods": list(lead.payment_methods),
         "language": pack.language,
         "short_dm": pack.short_dm,
@@ -851,7 +884,46 @@ class DashboardHTTPServer(ThreadingHTTPServer):
     ) -> None:
         self.storage = storage
         self.storage_lock = threading.Lock()
+        self._crm_store: Any = None
+        self._watchlist_store: Any = None
+        self._bounty_store: Any = None
         super().__init__(server_address, _DashboardRequestHandler)
+
+    def get_crm_store(self) -> Any:
+        if self._crm_store is None:
+            from lead_crm import LeadCRMStore
+
+            conn = getattr(self.storage, "_conn", None)
+            self._crm_store = LeadCRMStore(conn if conn is not None else ":memory:")
+        return self._crm_store
+
+    def get_watchlist_store(self) -> Any:
+        if self._watchlist_store is None:
+            from watchlist_matcher import WatchlistStore
+
+            conn = getattr(self.storage, "_conn", None)
+            self._watchlist_store = WatchlistStore(conn if conn is not None else ":memory:")
+        return self._watchlist_store
+
+    def get_bounty_store(self) -> Any:
+        if self._bounty_store is None:
+            from bounty_claim_tracker import BountyClaimStore
+
+            db_path = getattr(self.storage, "db_path", None)
+            if db_path and str(db_path) != ":memory:":
+                self._bounty_store = BountyClaimStore(Path(str(db_path)).with_name("bounty_claims.db"))
+            else:
+                self._bounty_store = BountyClaimStore(":memory:")
+        return self._bounty_store
+
+    def server_close(self) -> None:
+        if self._bounty_store is not None:
+            try:
+                self._bounty_store.close()
+            except Exception:
+                pass
+            self._bounty_store = None
+        super().server_close()
 
 
 class _DashboardRequestHandler(BaseHTTPRequestHandler):
@@ -945,6 +1017,90 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/crm":
+            with self.server.storage_lock:
+                crm = self.server.get_crm_store()
+                summary = crm.get_pipeline_summary()
+                deals = crm.list_deals(limit=100)
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "total_deals": sum(summary.counts_by_stage.values()),
+                    "by_stage": dict(summary.counts_by_stage),
+                    "won_usd": summary.won_total_usd,
+                    "won_kzt": summary.won_total_kzt,
+                    "conversion_rate_pct": summary.conversion_rate_pct,
+                    "due_followups": summary.due_followups,
+                    "deals": [
+                        {
+                            "lead_id": d.lead_id,
+                            "stage": d.stage,
+                            "agreed_usd": d.agreed_usd,
+                            "agreed_kzt": d.agreed_kzt,
+                            "payment_rail": d.payment_rail,
+                            "notes": d.notes,
+                            "follow_up_at": d.follow_up_at,
+                            "updated_at": d.updated_at,
+                        }
+                        for d in deals
+                    ],
+                },
+            )
+            return
+
+        if path == "/api/watchlist":
+            with self.server.storage_lock:
+                rules = self.server.get_watchlist_store().list_rules(active_only=False)
+            self._send_json(
+                HTTPStatus.OK,
+                [
+                    {
+                        "id": r.id,
+                        "name": r.name,
+                        "keywords": list(r.include_keywords),
+                        "include_keywords": list(r.include_keywords),
+                        "exclude_keywords": list(r.exclude_keywords),
+                        "niches": list(r.niches),
+                        "require_crypto": bool(r.require_crypto),
+                        "require_kzt": bool(r.require_kzt),
+                        "min_budget_usd": r.min_budget_usd,
+                        "score_boost": r.score_boost,
+                        "is_active": bool(r.is_active),
+                    }
+                    for r in rules
+                ],
+            )
+            return
+
+        if path == "/api/bounties":
+            with self.server.storage_lock:
+                store = self.server.get_bounty_store()
+                summary = store.get_earnings_summary()
+                claims = store.list_claims(limit=100)
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "summary": summary,
+                    "claims": [
+                        {
+                            "id": c.id,
+                            "external_id": c.external_id,
+                            "platform": c.platform,
+                            "title": c.title,
+                            "url": c.url,
+                            "reward_token": c.reward_token,
+                            "reward_usd": c.reward_usd,
+                            "wallet_network": c.wallet_network,
+                            "status": c.status,
+                            "deadline_iso": c.deadline_iso,
+                            "pr_url": c.pr_url,
+                        }
+                        for c in claims
+                    ],
+                },
+            )
+            return
+
         if path == "/api/leads":
             query = (qs.get("q", [""])[0] or "").strip()
             payment = (qs.get("payment", ["all"])[0] or "all").strip().lower()
@@ -1016,6 +1172,73 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+
+        if path == "/api/watchlist":
+            payload, err = self._read_json_body()
+            if payload is None:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": err})
+                return
+            expr = str(payload.get("expression", "")).strip()
+            if not expr:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Missing 'expression' field"})
+                return
+            from watchlist_matcher import parse_watch_expression
+
+            try:
+                rule = parse_watch_expression(expr)
+                with self.server.storage_lock:
+                    saved = self.server.get_watchlist_store().add_rule(rule)
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            self._send_json(
+                HTTPStatus.CREATED,
+                {
+                    "ok": True,
+                    "id": saved.id,
+                    "name": saved.name,
+                    "keywords": list(saved.include_keywords),
+                    "include_keywords": list(saved.include_keywords),
+                    "exclude_keywords": list(saved.exclude_keywords),
+                },
+            )
+            return
+
+        crm_match = _LEAD_CRM_RE.match(path)
+        if crm_match:
+            lead_id = int(crm_match.group(1))
+            payload, err = self._read_json_body()
+            if payload is None:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": err})
+                return
+            stage = str(payload.get("stage", "applied")).strip().lower()
+            try:
+                with self.server.storage_lock:
+                    deal = self.server.get_crm_store().upsert_deal(
+                        lead_id=lead_id,
+                        stage=stage,
+                        agreed_usd=payload.get("agreed_usd"),
+                        agreed_kzt=payload.get("agreed_kzt"),
+                        payment_rail=str(payload.get("payment_rail", "") or ""),
+                        notes=str(payload.get("notes", "") or ""),
+                        follow_up_at=str(payload.get("follow_up_at", "") or ""),
+                    )
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "ok": True,
+                    "lead_id": deal.lead_id,
+                    "stage": deal.stage,
+                    "agreed_usd": deal.agreed_usd,
+                    "agreed_kzt": deal.agreed_kzt,
+                    "payment_rail": deal.payment_rail,
+                    "notes": deal.notes,
+                },
+            )
+            return
 
         status_match = _LEAD_STATUS_RE.match(path)
         if not status_match:

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 import html
 import logging
+from pathlib import Path
 import time
 import urllib.parse
 
@@ -660,6 +661,12 @@ class ScoutBot:
             return raw.strip().lower() not in {"0", "false", "no", "off"}
         return bool(getattr(self.config, "no_legal_docs_only", True))
 
+    def _is_strict_platform_wall(self) -> bool:
+        raw = self.storage.get_setting("strict_platform_wall")
+        if raw is not None and raw.strip() != "":
+            return raw.strip().lower() not in {"0", "false", "no", "off"}
+        return bool(getattr(self.config, "strict_platform_wall", True))
+
     def _register_handlers(self) -> None:
         self.router.message.register(self._handle_start, Command("start"))
         self.router.message.register(self._handle_scan, Command("scan"))
@@ -668,6 +675,9 @@ class ScoutBot:
         self.router.message.register(self._handle_digest, Command("digest"))
         self.router.message.register(self._handle_search, Command("search"))
         self.router.message.register(self._handle_nodocs, Command("nodocs"))
+        self.router.message.register(self._handle_strictdocs, Command("strictdocs"))
+        self.router.message.register(self._handle_crm, Command("crm"))
+        self.router.message.register(self._handle_bounties, Command("bounties"))
         self.router.message.register(self._handle_export, Command("export"))
         self.router.message.register(self._handle_pitch, Command("pitch"))
         self.router.message.register(self._handle_watch, Command("watch"))
@@ -710,6 +720,7 @@ class ScoutBot:
         min_budget = self._get_effective_min_budget_usd()
         crypto_only = "on" if self._is_crypto_only_external() else "off"
         no_docs = "on" if self._is_no_legal_docs_only() else "off"
+        strict_wall = "on" if self._is_strict_platform_wall() else "off"
         auto_draft = "on" if self.config.auto_draft_enabled else "off"
 
         text = "\n".join(
@@ -717,7 +728,7 @@ class ScoutBot:
                 "<b>📡 TG &amp; Bounty Radar готов к работе</b>",
                 f"<b>Источники:</b> {' | '.join(source_badges)}",
                 f"<b>TG каналы ({len(active_ch)}):</b> {_format_channel_list(active_ch[:10])}",
-                f"<b>Фильтры:</b> score≥{min_score}, budget≥${min_budget:.0f}, crypto_only={crypto_only}, no_ip_docs={no_docs}, auto_draft={auto_draft}",
+                f"<b>Фильтры:</b> score≥{min_score}, budget≥${min_budget:.0f}, crypto_only={crypto_only}, no_ip_docs={no_docs}, strict_kyc_wall={strict_wall}, auto_draft={auto_draft}",
                 f"<b>Интервалы:</b> TG {int(self.config.poll_interval_sec)}с / Внешние {int(self.config.external_poll_interval_sec)}с",
                 f"<b>Автоопрос:</b> {poll_status}",
                 "",
@@ -725,10 +736,12 @@ class ScoutBot:
                 "/scan [all|tg|tgweb|superteam|github|rss|reddit] — запустить сканирование",
                 "/leads [new|applied|crypto|tg|tgweb|superteam|github|rss|reddit] — последние 5 лидов",
                 "/digest [часы] — топ лидов (KZT/Крипта первыми)",
+                "/pitch &lt;id&gt; | /crm | /bounties | /analytics | /presets",
+                "/watch &lt;правило&gt; | /watchlist | /unwatch &lt;id&gt;",
                 "/search &lt;запрос&gt; — поиск по базе лидов",
                 "/health — статус источников и роутера",
                 "/sources | /addsource | /delsource | /toggle",
-                "/filters | /nodocs [on|off] | /minbudget &lt;usd&gt; | /minscore &lt;0-100&gt; | /crypto [on|off]",
+                "/filters | /nodocs [on|off] | /strictdocs [on|off] | /minbudget &lt;usd&gt; | /minscore &lt;0-100&gt; | /crypto [on|off]",
                 "/mute &lt;author&gt; | /unmute &lt;author&gt; | /muted",
                 "/channels | /addchannel | /delchannel | /discover",
                 "/stats | /pause | /resume",
@@ -835,6 +848,76 @@ class ScoutBot:
         self.storage.set_setting("no_legal_docs_only", "1" if new_state else "0")
         state_text = "🚫 Включён (жёсткий бан ИП/ТОО/ООО/самозанятых/договоров/ЭСФ/АВР/KYC)" if new_state else "⚠️ Выключен"
         await message.answer(f"Фильтр без ИП и документов: <b>{state_text}</b>")
+
+    async def _handle_strictdocs(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        raw_arg = _extract_command_arg(message.text).lower()
+        if not raw_arg:
+            new_state = not self._is_strict_platform_wall()
+        elif raw_arg in ("on", "1", "true", "yes", "вкл"):
+            new_state = True
+        elif raw_arg in ("off", "0", "false", "no", "выкл"):
+            new_state = False
+        else:
+            await message.answer("Используйте: <code>/strictdocs [on|off]</code>")
+            return
+        self.storage.set_setting("strict_platform_wall", "1" if new_state else "0")
+        state_text = (
+            "🛡️ Включён (бан FL.ru, Kwork, Freelancehunt, Upwork, HH, Deel, Solar Staff, СБР, Сейф)"
+            if new_state
+            else "⚠️ Выключен (допускает биржи с KYC)"
+        )
+        await message.answer(f"Щит от KYC-бирж и платформ: <b>{state_text}</b>")
+
+    def _get_crm_store(self) -> Any:
+        from lead_crm import LeadCRMStore
+
+        store = getattr(self, "_crm_store", None)
+        if store is None:
+            conn = getattr(self.storage, "_conn", None)
+            store = LeadCRMStore(conn if conn is not None else ":memory:")
+            self._crm_store = store
+        return store
+
+    def _get_bounty_store(self) -> Any:
+        from bounty_claim_tracker import BountyClaimStore
+
+        store = getattr(self, "_bounty_store", None)
+        if store is None:
+            db_path = getattr(self.storage, "db_path", None)
+            if db_path and str(db_path) != ":memory:":
+                store = BountyClaimStore(Path(str(db_path)).with_name("bounty_claims.db"))
+            else:
+                store = BountyClaimStore(":memory:")
+            self._bounty_store = store
+        return store
+
+    async def _handle_crm(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        from lead_crm import LeadCRMStore
+
+        summary = self._get_crm_store().get_pipeline_summary()
+        await message.answer(LeadCRMStore.format_pipeline_html(summary), disable_web_page_preview=True)
+
+    async def _handle_bounties(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        from bounty_claim_tracker import BountyClaimStore
+
+        store = self._get_bounty_store()
+        claims = store.list_claims(limit=20)
+        summary = store.get_earnings_summary()
+        header = (
+            f"<b>🪙 Баунти-трекер (No-KYC)</b>\n"
+            f"Активных: <b>{summary.get('active_count', 0)}</b> | "
+            f"Выплачено: <b>${summary.get('paid_usd', 0.0):,.0f}</b>\n\n"
+        )
+        await message.answer(
+            header + BountyClaimStore.format_claims_html(claims),
+            disable_web_page_preview=True,
+        )
 
     async def _handle_search(self, message: Message) -> None:
         if not self._is_admin_message(message):

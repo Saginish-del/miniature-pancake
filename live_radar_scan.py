@@ -37,6 +37,7 @@ from contracts import (
     stable_external_message_id,
 )
 from dedup_engine import deduplicate_leads
+from docs_and_kyc_shield import format_docs_shield_badge, inspect_docs_and_kyc
 from external_sources import ExternalRadarFetcher
 from lead_exporter import write_leads_export
 from llm_filter import LLMPostFilter, prefilter_post
@@ -91,6 +92,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Keep only orders with explicit Crypto or KZT/Kaspi/Halyk payment.",
     )
     parser.add_argument(
+        "--allow-kyc-platforms",
+        action="store_true",
+        help="Allow KYC-walled platforms (FL.ru, Kwork, Freelancehunt, Upwork, etc.) instead of blocking them.",
+    )
+    parser.add_argument(
         "--preset",
         default="",
         help="Optional curated source preset (kz_kzt_focus, crypto_bounty_hunter, appsec_auditor, python_bot_sniper, full_radar).",
@@ -99,6 +105,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--json-out", default="", help="Optional path to write full JSON report.")
     parser.add_argument("--export-md", default="", help="Optional path to export leads as Markdown.")
     parser.add_argument("--export-csv", default="", help="Optional path to export leads as CSV.")
+    parser.add_argument("--export-html", default="", help="Optional path to export standalone HTML report.")
     parser.add_argument("--digest-md", default="", help="Optional path to write grouped Markdown digest.")
     parser.add_argument("--save-db", default="", help="Optional SQLite leads.db path to persist matched leads.")
     return parser.parse_args(argv)
@@ -313,7 +320,9 @@ async def run_scan(args: argparse.Namespace) -> dict[str, Any]:
             errors.append(f"{res.source_type}:{res.target} -> {res.error}")
         all_items.extend(res.items)
 
+    strict_platform_wall = not bool(getattr(args, "allow_kyc_platforms", False))
     legal_docs_rejected = 0
+    platform_kyc_wall_rejected = 0
     legal_docs_samples: list[tuple[str, str, str]] = []
     prefiltered_out = 0
     deduped = 0
@@ -322,6 +331,26 @@ async def run_scan(args: argparse.Namespace) -> dict[str, Any]:
     candidates: list[tuple[ExternalItem, Lead]] = []
 
     for item in all_items:
+        outbound_urls = [t[4:] for t in (item.tags or ()) if isinstance(t, str) and t.startswith("url:")]
+        shield = inspect_docs_and_kyc(
+            item.text,
+            title=item.title,
+            url=item.url,
+            contact=item.contact,
+            outbound_urls=outbound_urls,
+            source_key=item.source_key,
+            strict_platform_wall=strict_platform_wall,
+        )
+        if shield.blocked:
+            if shield.category == "platform_kyc_wall":
+                platform_kyc_wall_rejected += 1
+            else:
+                legal_docs_rejected += 1
+            if len(legal_docs_samples) < 10:
+                sig = shield.matched_signals[0] if shield.matched_signals else shield.category
+                legal_docs_samples.append((item.source_key, f"{shield.category}:{sig}", (item.title or item.text)[:70]))
+            continue
+
         req_legal, reason = detect_legal_docs_requirement(item.text)
         if req_legal:
             legal_docs_rejected += 1
@@ -335,6 +364,11 @@ async def run_scan(args: argparse.Namespace) -> dict[str, Any]:
             title=item.title,
             flair=item.flair,
             min_budget_usd=args.min_budget,
+            url=item.url,
+            contact=item.contact,
+            outbound_urls=outbound_urls,
+            source_key=item.source_key,
+            strict_platform_wall=strict_platform_wall,
         )
         passed = pf_res[0] if isinstance(pf_res, tuple) else bool(pf_res)
         if not passed:
@@ -430,16 +464,27 @@ async def run_scan(args: argparse.Namespace) -> dict[str, Any]:
         badge = format_budget_badge(_get_budget_insight(lead, effective_min_budget))
         if badge:
             d["budget_badge"] = badge
+        shield_verdict = inspect_docs_and_kyc(
+            lead.text,
+            title=lead.title,
+            url=lead.msg_link,
+            contact=lead.contact,
+            source_key=lead.source_key,
+            strict_platform_wall=strict_platform_wall,
+        )
+        d["docs_badge"] = format_docs_shield_badge(shield_verdict)
         lead_dicts.append(d)
 
-    return {
+    report_dict: dict[str, Any] = {
         "preset": preset_name,
         "saved_to_db": saved_to_db,
+        "strict_platform_wall": strict_platform_wall,
         "sources_requested": requested,
         "sources_total": len(sources),
         "fetched_total": len(all_items),
         "fetched_by_source": fetched_by_source,
         "errors": errors,
+        "platform_kyc_wall_rejected": platform_kyc_wall_rejected,
         "legal_docs_rejected": legal_docs_rejected,
         "legal_docs_samples": [
             {"source_key": s, "reason": r, "title": t} for s, r, t in legal_docs_samples
@@ -453,13 +498,21 @@ async def run_scan(args: argparse.Namespace) -> dict[str, Any]:
         "leads": lead_dicts,
     }
 
+    if getattr(args, "export_html", ""):
+        from batch_report_exporter import write_html_report
+
+        write_html_report(report_dict, leads[: max(0, args.limit)], args.export_html)
+
+    return report_dict
+
 
 def print_report(report: dict[str, Any], limit: int, min_budget_usd: float = DEFAULT_MIN_BUDGET_USD) -> None:
     print("=== LIVE RADAR SCAN SUMMARY ===")
     print(f"Sources scanned : {report['sources_total']} ({', '.join(report['sources_requested'])})")
     print(f"Items fetched   : {report['fetched_total']} | By source: {report['fetched_by_source']}")
     print(
-        f"Rejected        : legal_docs={report['legal_docs_rejected']} | "
+        f"Rejected        : platform_kyc_wall={report.get('platform_kyc_wall_rejected', 0)} | "
+        f"legal_docs={report['legal_docs_rejected']} | "
         f"prefilter={report['prefiltered_out']} | deduped={report['deduped']} | "
         f"llm_rejected={report['llm_rejected']}/{report.get('llm_checked', 0)}"
     )
@@ -469,7 +522,7 @@ def print_report(report: dict[str, Any], limit: int, min_budget_usd: float = DEF
         for err in report["errors"]:
             print(f"  ! {err}")
     if report["legal_docs_samples"]:
-        print("\n--- Legal Docs Rejected Samples ---")
+        print("\n--- Docs / KYC-Platform Rejected Samples ---")
         for sample in report["legal_docs_samples"]:
             print(f"  x [{sample['source_key']}] ({sample['reason']}) {sample['title']}")
 
@@ -510,6 +563,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Markdown export saved to: {args.export_md}")
     if args.export_csv:
         print(f"CSV export saved to: {args.export_csv}")
+    if getattr(args, "export_html", ""):
+        print(f"HTML report saved to: {args.export_html}")
     return 0
 
 

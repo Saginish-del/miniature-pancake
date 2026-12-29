@@ -43,6 +43,7 @@ from contracts import (
 )
 from pathlib import Path
 from bounty_boards_fetcher import JsonBoardFetcher, is_json_board_url
+from hn_freelance_fetcher import HNFreelanceFetcher, is_hn_freelance_url
 from http_cache import PersistentHttpCache
 from payment_policy import detect_bounty_trap
 from superteam_fetcher import SuperteamEarnFetcher
@@ -1050,6 +1051,9 @@ class RSSFetcher:
         self._etag_cache: dict[str, tuple[str, str]] = {}
         self._http_cache = http_cache
         self._json_board_fetcher = JsonBoardFetcher(config)
+        self._hn_fetcher = HNFreelanceFetcher(
+            user_agent=self.config.reddit_user_agent or "tg-scout-radar/2.0",
+        )
 
     def _headers(self, feed_url: str = "") -> dict[str, str]:
         headers = {
@@ -1079,6 +1083,9 @@ class RSSFetcher:
                 target=target,
                 error=f"Invalid RSS feed URL: {target!r}",
             )
+
+        if is_hn_freelance_url(feed_url):
+            return await self._hn_fetcher.fetch(session, feed_url)
 
         if is_json_board_url(feed_url):
             return await self._json_board_fetcher.fetch(session, feed_url)

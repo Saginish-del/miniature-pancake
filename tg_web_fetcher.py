@@ -146,17 +146,49 @@ def _normalize_iso_utc(raw_dt: str) -> str:
     return dt.astimezone(timezone.utc).isoformat()
 
 
+_HREF_URL_RE = re.compile(r'href="(https?://[^"\s<>]+)"', re.IGNORECASE)
+_WA_LINK_RE = re.compile(r"(?:https?://)?(?:wa\.me|api\.whatsapp\.com/send\?phone=)/?(\+?\d{10,15})", re.IGNORECASE)
+_KZ_PHONE_RE = re.compile(r"(?<!\d)(?:\+7|8)[\s\-()]*7\d{2}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}(?!\d)")
+
+
+def _extract_outbound_urls(block_html: str, *, excluded_usernames: frozenset[str]) -> list[str]:
+    """Extract non-internal outbound HTTP(S) URLs from message HTML and inline buttons."""
+    urls: list[str] = []
+    seen: set[str] = set()
+    for match in _HREF_URL_RE.finditer(block_html or ""):
+        raw = html.unescape(match.group(1)).strip()
+        low = raw.lower()
+        if not raw or low in seen:
+            continue
+        if any(
+            skip in low
+            for skip in (
+                "telegram.org",
+                "telesco.pe",
+                "cdn4.telesco.pe",
+                "cdn5.telesco.pe",
+                "t.me/s/",
+            )
+        ):
+            continue
+        if any(f"t.me/{ch}" in low for ch in excluded_usernames if ch):
+            continue
+        seen.add(low)
+        urls.append(raw)
+    return urls
+
+
 def _extract_direct_contacts(
     text: str,
     raw_html: str,
     *,
     excluded_usernames: frozenset[str],
 ) -> list[str]:
-    """Extract direct @username contacts excluding the channel itself, bots, and reserved paths."""
+    """Extract direct @username, WhatsApp, and KZ phone contacts excluding channel itself & bots."""
     contacts: list[str] = []
     seen: set[str] = set()
 
-    def _add(candidate: str) -> None:
+    def _add_handle(candidate: str) -> None:
         low = candidate.lower().strip()
         if not low or low in seen:
             return
@@ -166,11 +198,24 @@ def _extract_direct_contacts(
         contacts.append(f"@{candidate}")
 
     for m in _AT_HANDLE_RE.finditer(text):
-        _add(m.group(1))
+        _add_handle(m.group(1))
     for m in _TME_LINK_RE.finditer(text):
-        _add(m.group(1))
+        _add_handle(m.group(1))
     for m in _TME_LINK_RE.finditer(raw_html):
-        _add(m.group(1))
+        _add_handle(m.group(1))
+
+    if not contacts:
+        for m in _WA_LINK_RE.finditer(f"{text}\n{raw_html}"):
+            digits = re.sub(r"\D", "", m.group(1))
+            if digits and f"wa:{digits}" not in seen:
+                seen.add(f"wa:{digits}")
+                contacts.append(f"https://wa.me/{digits}")
+        for m in _KZ_PHONE_RE.finditer(text):
+            raw_phone = m.group(0).strip()
+            digits = re.sub(r"\D", "", raw_phone)
+            if digits and f"tel:{digits}" not in seen:
+                seen.add(f"tel:{digits}")
+                contacts.append(raw_phone)
 
     return contacts
 
@@ -237,22 +282,37 @@ def parse_tg_web_html(
         published_at = _normalize_iso_utc(time_match.group(1)) if time_match else ""
 
         excluded = frozenset({norm_channel.lower(), post_channel})
-        contacts = _extract_direct_contacts(cleaned_text, raw_msg_html, excluded_usernames=excluded)
+        contacts = _extract_direct_contacts(cleaned_text, block, excluded_usernames=excluded)
         direct_contact = contacts[0] if contacts else ""
+        outbound_urls = _extract_outbound_urls(block, excluded_usernames=excluded)
+
+        # Preserve hidden non-Telegram outbound links (e.g. inline buttons to fl.ru/kwork.ru/intwork.top)
+        # so downstream Anti-Docs/KYC shields can inspect them accurately.
+        hidden_external_urls = [
+            u for u in outbound_urls
+            if "t.me/" not in u.lower() and u not in cleaned_text
+        ]
+        enriched_text = cleaned_text
+        if hidden_external_urls:
+            enriched_text = f"{cleaned_text}\nLinks: {' '.join(hidden_external_urls[:4])}"
+
+        tags = ["tg_web", f"@{norm_channel}"]
+        for ext_u in outbound_urls[:5]:
+            tags.append(f"url:{ext_u}")
 
         item = ExternalItem(
             source_type=SOURCE_TG_WEB,
             source_key=f"tg_web:{norm_channel}",
             external_id=f"{norm_channel}/{msg_id}",
             title=_build_title(cleaned_text),
-            text=cleaned_text,
+            text=enriched_text,
             body=cleaned_text,
             url=f"https://t.me/{norm_channel}/{msg_id}",
             published_at=published_at,
             author=direct_contact,
             contact=direct_contact,
             chat_title=chat_title,
-            tags=["tg_web", f"@{norm_channel}"],
+            tags=tags,
             budget_hint="",
             is_crypto_hint=_has_real_crypto_hint(cleaned_text),
         )

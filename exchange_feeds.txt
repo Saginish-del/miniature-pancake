@@ -1,16 +1,16 @@
-# Verified LIVE External Feeds & API Endpoints (2026-12-28)
-# Superteam Earn
+# Verified LIVE Direct-Contact & No-KYC Feeds (2026-12-29)
+# Purged KYC-walled exchanges: fl.ru, freelancehunt.com, kwork.ru, upwork.com
+
+# Superteam Earn (No-KYC Crypto Bounties)
 https://earn.superteam.fun/api/listings/?take=30&type=bounty
 
-# Freelance & RSS feeds
-https://freelancehunt.com/projects.rss
-https://www.fl.ru/rss/all.xml?category=5
-https://www.fl.ru/rss/all.xml?category=2
+# Direct Freelance & Crypto Feeds
+https://hn.algolia.com/api/v1/search_by_date?query=%22SEEKING+FREELANCER%22&tags=comment&hitsPerPage=20
 https://cryptojobslist.com/rss
 https://weworkremotely.com/categories/remote-programming-jobs.rss
 https://remoteok.com/api?tag=dev
 https://remotive.com/api/remote-jobs?category=software-dev&limit=25
 
-# GitHub Issues & Search API
+# GitHub Issues & Search API (Direct PR/Wallet Bounties)
 https://api.github.com/repos/ton-society/grants-and-bounties/issues?state=open&per_page=25
-https://api.github.com/search/issues?q=is%3Aissue+is%3Aopen+%28%22opire.dev%22+OR+%22algora.io%22%29+usdc
+https://api.github.com/search/issues?q=is%3Aissue+is%3Aopen+%28%22opire.dev%22+OR+%22Escrowed%22%29+%28USDC+OR+USDT+OR+%22%24%22%29

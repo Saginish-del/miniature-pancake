@@ -26,6 +26,8 @@ from contracts import (
     SourceType,
 )
 from dedup_engine import deduplicate_leads
+from direct_contact_verifier import verify_direct_contact
+from docs_and_kyc_shield import inspect_docs_and_kyc
 from llm_filter import prefilter_post
 from non_dev_filter import detect_non_dev_or_news
 from order_heuristics import analyze_order_heuristics
@@ -409,8 +411,16 @@ def run_benchmark(
     def _stage_scam_guard(p: SamplePost) -> None:
         assess_order_risk(p.text, title=p.title, budget_usd=p.budget_usd)
 
+    def _stage_docs_shield(p: SamplePost) -> None:
+        inspect_docs_and_kyc(p.text, title=p.title, source_key=p.source_key, strict_platform_wall=True)
+
+    def _stage_direct_contact(p: SamplePost) -> None:
+        verify_direct_contact(p.text, source_type=p.source_type, source_key=p.source_key)
+
     per_post_stages: list[tuple[str, Callable[[SamplePost], object]]] = [
         ("payment_policy (3 checks)", _stage_payment),
+        ("docs_and_kyc_shield.inspect", _stage_docs_shield),
+        ("direct_contact_verifier.verify", _stage_direct_contact),
         ("order_heuristics", _stage_heuristics),
         ("budget_intelligence", _stage_budget),
         ("contact_extractor", _stage_contacts),

@@ -389,6 +389,17 @@ class ScoutService:
                 return False
         return bool(getattr(self.config, "no_legal_docs_only", True))
 
+    def is_strict_platform_wall(self) -> bool:
+        """Return True when KYC-walled exchanges (FL.ru, Kwork, Freelancehunt, Upwork, Deel, etc.) must be blocked."""
+        raw = self._safe_get_setting("strict_platform_wall")
+        if raw is not None and raw.strip() != "":
+            low = raw.strip().lower()
+            if low in _TRUTHY_VALUES:
+                return True
+            if low in _FALSY_VALUES:
+                return False
+        return bool(getattr(self.config, "strict_platform_wall", True))
+
     def _default_external_sources(self) -> list[ExternalSource]:
         sources: list[ExternalSource] = []
         for sub in self.config.reddit_subreddits:
@@ -959,6 +970,7 @@ class ScoutService:
             )
 
             # Zero-token regex prefilter BEFORE LLM
+            outbound_urls = [t[4:] for t in (item.tags or ()) if isinstance(t, str) and t.startswith("url:")]
             prefilter_ok, prefilter_reason = prefilter_post(
                 text,
                 source_type=item.source_type,
@@ -967,6 +979,11 @@ class ScoutService:
                 min_budget_usd=eff_min_budget,
                 min_hourly_usd=min_hourly_usd,
                 no_legal_docs_only=self.is_no_legal_docs_only(),
+                url=item.url,
+                contact=item.contact,
+                outbound_urls=outbound_urls,
+                source_key=item.source_key,
+                strict_platform_wall=self.is_strict_platform_wall(),
             )
             if not prefilter_ok:
                 prefiltered_out += 1

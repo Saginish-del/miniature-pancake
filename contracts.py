@@ -40,17 +40,16 @@ DEFAULT_MESSAGES_LIMIT: int = 200
 DEFAULT_CHANNELS: tuple[str, ...] = (
     "itmankz",
     "freelance_chat_it",
-    "zakazy_it",
-    "it_zakazy",
-    "zablik_orders",
-    "workmasterit",
-    "theyseeku",
-    "normrabota",
-    "job_developer",
+    "kzfreelance",
+    "web3hiring",
     "program_job",
-    "remoteit",
     "freelancetaverna",
+    "vakansii_tehspecialists",
+    "freeworkfeed",
     "job_python",
+    "normrabota",
+    "remoteit",
+    "cryptojobslist",
 )
 
 # External freelance & crypto-bounty radar defaults
@@ -64,19 +63,16 @@ DEFAULT_REDDIT_SUBREDDITS: tuple[str, ...] = (
 # Each GitHub Search query intentionally uses <= 4 boolean OR operators and < 200 chars
 # to stay safely within GitHub Search API limits (max 5 boolean operators, 256 chars).
 DEFAULT_GITHUB_QUERIES: tuple[str, ...] = (
-    'is:issue is:open label:bounty,Bounty,"💎 Bounty",algora,opire',
     'is:issue is:open ("bounty" OR "reward") (python OR golang OR android OR telegram)',
     'is:issue is:open ("usdt" OR "usdc" OR "btc" OR "crypto") bounty',
     'is:issue is:open ("ton" OR "telegram" OR "solana") ("bounty" OR "reward")',
-    'is:issue is:open ("opire.dev" OR "algora.io")',
+    'is:issue is:open ("opire.dev" OR "Escrowed") (USDC OR USDT OR "$")',
 )
 DEFAULT_GITHUB_REPOS: tuple[str, ...] = (
     "ton-society/grants-and-bounties",
 )
 DEFAULT_RSS_FEEDS: tuple[str, ...] = (
-    "https://freelancehunt.com/projects.rss",
-    "https://www.fl.ru/rss/all.xml?category=5",
-    "https://www.fl.ru/rss/all.xml?category=2",
+    "https://hn.algolia.com/api/v1/search_by_date?query=%22SEEKING+FREELANCER%22&tags=comment&hitsPerPage=20",
     "https://cryptojobslist.com/rss",
     "https://weworkremotely.com/categories/remote-programming-jobs.rss",
     "https://remoteok.com/api?tag=dev",
@@ -84,21 +80,16 @@ DEFAULT_RSS_FEEDS: tuple[str, ...] = (
 )
 DEFAULT_SUPERTEAM_TARGETS: tuple[str, ...] = ("bounty",)
 DEFAULT_TG_WEB_CHANNELS: tuple[str, ...] = (
-    "it_zakazy",
-    "zablik_orders",
-    "workmasterit",
-    "theyseeku",
-    "normrabota",
-    "job_developer",
-    "program_job",
-    "remoteit",
-    "freelancetaverna",
-    "job_python",
-    "vakansii_tehspecialists",
-    "freeworkfeed",
-    "cryptojobslist",
     "web3hiring",
     "kzfreelance",
+    "program_job",
+    "freelancetaverna",
+    "vakansii_tehspecialists",
+    "freeworkfeed",
+    "job_python",
+    "normrabota",
+    "remoteit",
+    "cryptojobslist",
 )
 DEFAULT_REDDIT_LIMIT: int = 25
 DEFAULT_GITHUB_LIMIT: int = 25
@@ -792,6 +783,7 @@ class BotConfig:
     min_hourly_usd: float = DEFAULT_MIN_HOURLY_USD
     crypto_only_external: bool = False
     no_legal_docs_only: bool = True
+    strict_platform_wall: bool = True
     auto_draft_enabled: bool = True
     external_poll_interval_sec: int = DEFAULT_EXTERNAL_POLL_INTERVAL_SEC
 
@@ -1070,6 +1062,7 @@ def load_bot_config(
 
     crypto_only_external = _parse_bool_env("CRYPTO_ONLY_EXTERNAL", False)
     no_legal_docs_only = _parse_bool_env("NO_LEGAL_DOCS_ONLY", True)
+    strict_platform_wall = _parse_bool_env("STRICT_PLATFORM_WALL", True)
     auto_draft_enabled = _parse_bool_env("AUTO_DRAFT_ENABLED", True)
 
     return BotConfig(
@@ -1125,6 +1118,7 @@ def load_bot_config(
         min_hourly_usd=min_hourly_usd,
         crypto_only_external=crypto_only_external,
         no_legal_docs_only=no_legal_docs_only,
+        strict_platform_wall=strict_platform_wall,
         auto_draft_enabled=auto_draft_enabled,
         external_poll_interval_sec=external_poll_interval_sec,
     )

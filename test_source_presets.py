@@ -89,12 +89,13 @@ class TestSourcePresets(unittest.TestCase):
         self.assertFalse(preset.crypto_kzt_only)
         self.assertTrue(preset.no_legal_docs_only)
         self.assertIn(SOURCE_TG_WEB, preset.sources)
-        self.assertIn(SOURCE_RSS, preset.sources)
         self.assertIn("kzfreelance", preset.tg_web_channels)
-        self.assertTrue(
-            any("fl.ru" in url for url in preset.rss_feeds),
-            f"Expected fl.ru RSS feed in {preset.rss_feeds}",
+        self.assertFalse(
+            any("fl.ru" in url or "freelancehunt" in url or "kwork" in url for url in preset.rss_feeds),
+            f"KYC-walled exchange RSS must NOT be in kz_kzt_focus: {preset.rss_feeds}",
         )
+        for bad_ch in ("it_zakazy", "workmasterit", "zablik_orders"):
+            self.assertNotIn(bad_ch, preset.tg_web_channels)
 
     def test_full_radar_matches_contract_defaults(self) -> None:
         preset = get_preset("full_radar")

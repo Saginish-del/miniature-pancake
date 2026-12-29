@@ -1,66 +1,62 @@
-# Руководство по источникам и фильтрам tg-scout radar
+# Руководство по источникам и фильтрам tg-scout v3 (Zero-KYC / Zero-Docs)
 
-В данном руководстве описаны принципы работы проверенной линии из 29 живых источников заказов, пресеты быстрого запуска, защитные экраны (`non_dev_filter`, `scam_guard`), антибюрократические фильтры, а также консольные инструменты.
-
----
-
-## 1. Проверенная линейка из 29 живых источников (Tier-1 & Live Lineup)
-
-1. **`superteam` (Superteam Earn)**
-   * **Назначение:** Агрегатор крипто-баунти и Web3 экосистем (Solana, TON) с оплатой в USDC, SOL.
-2. **`github` (Issue Bounties & Escrow)**
-   * **Назначение:** Поиск задач через `opire.dev`, `algora.io` и репозитории с тегами `bounty`, `reward` (TON, Solana, Python, Go). Высокий приоритет: Escrowed USDC баунти получают рейтинг 95/100.
-3. **`rss` (Агрегаторы RSS/JSON)**
-   * **Назначение:** Парсинг проверенных фидов (Freelancehunt, FL.ru, CryptoJobsList, WeWorkRemotely, RemoteOK, Remotive).
-4. **`tg_web` (Веб-скрейпер `t.me/s/`)**
-   * **Назначение:** 15 публичных Telegram-каналов (`it_zakazy`, `zablik_orders`, `workmasterit`, `theyseeku`, `normrabota`, `job_developer`, `program_job`, `remoteit`, `freelancetaverna`, `job_python`, `vakansii_tehspecialists`, `freeworkfeed`, `cryptojobslist`, `web3hiring`, `kzfreelance`).
-5. **`telegram` (MTProto / Чат-скаут)**
-   * **Назначение:** Мониторинг закрытых и публичных KZ/IT чатов (`itmankz`, `freelance_chat_it`) в реальном времени.
+В версии **v3** радар полностью очищен от бирж и каналов-зеркал с паспортной верификацией, СБР, Сейфом и требованиями ИП/ТОО/самозанятости.
 
 ---
 
-## 2. 5 One-Click Пресетов конфигурации
+## 1. Чистая линейка источников (Live Audited — 0 `PURGE_KYC_WALL`)
 
-Для быстрого переключения профилей поиска используйте флаг `--preset`:
-1. `--preset kz_kzt_focus` — фокус на рынок Казнета, оплату в тенге (Kaspi, Halyk) и локальные IT-чаты.
-2. `--preset crypto_bounty_hunter` — охота за крипто-баунти (Superteam, GitHub/Opire/Algora) в USDC/USDT/SOL/TON.
-3. `--preset appsec_auditor` — поиск задач по аудиту безопасности, смарт-контрактам и бэкенду.
-4. `--preset python_bot_sniper` — снайперский поиск Python-разработки, телеграм-ботов и парсеров.
-5. `--preset full_radar` — максимальный комплексный сканер по всем 29 источникам.
-
----
-
-## 3. Защитные экраны (0-token Shield) и Анти-ИП фильтр
-
-* **`non_dev_filter`:** Отсекает непрофильные не-разработческие задачи (копирайтинг, дизайн без кода, SMM) без траты токенов LLM.
-* **`scam_guard`:** Блокирует подозрительные офферы, скам-предложения и схемы с предоплатой курсов/материалов.
-* **Анти-ИП / Анти-Документы (`NO_LEGAL_DOCS_ONLY=1`):** Блокирует бюрократию (ИП, ТОО, ТК РК/РФ, ГПХ, ЭСФ, АВР, W-2, KYC).
+1. **`superteam` (Superteam Earn — `bounty`)** — 100% чистота. Прямые крипто-баунти в USDC / USDG / SOL без KYC.
+2. **`github` (Issue Bounties & TON Grants)** — 100% чистота. 4 сбалансированных запроса (без превышения unauth rate-limit) + репозиторий `ton-society/grants-and-bounties`.
+3. **`tg_web` (10 прямых публичных TG-каналов)** — парсер `tg_web_fetcher.py` извлекает ВСЕ скрытые `<a href>` и inline-кнопки (чтобы блокировать скрытые Kwork/FL ссылки) + KZ WhatsApp (`wa.me/77...`) и телефоны (`+7 7xx`):
+   * `web3hiring`, `freelancetaverna`, `vakansii_tehspecialists`, `program_job`, `kzfreelance`, `freeworkfeed`, `job_python`, `normrabota`, `remoteit`, `cryptojobslist`.
+4. **`rss` (Прямые фиды и JSON-доски)** — `hn.algolia.com` (`SEEKING FREELANCER` с прямыми email/TG), `cryptojobslist.com/rss`, `weworkremotely.com`, `remoteok.com`, `remotive.com`.
+5. **`telegram` (MTProto чаты)** — `itmankz`, `freelance_chat_it` и прямые каналы из `channels.json`.
 
 ---
 
-## 4. Отсеянные / Заблокированные Источники (Pruned)
+## 2. 5 One-Click Пресетов (`source_presets.py`)
 
-* **`cryptocurrencyjobs.co`:** Удален из-за нулевой полезности (0-clean corporate HR) — сплошной поток рекрутерского спама и корпоративных вакансий с наймом в штат.
-* **`zakazy_it` (TG Web):** Отключен из-за paywall LeadRadar и блокировки контента.
-* **`freevacanciesit`:** Отсеян из-за жестких требований юридических лиц и договоров (legal-docs).
+Ни один пресет по умолчанию **не содержит** FL.ru, Kwork, Freelancehunt или KYC-зеркал:
+
+1. `--preset kz_kzt_focus` — прямые KZ/CIS TG-каналы (`kzfreelance`, `program_job`, `freelancetaverna`, `freeworkfeed`, `vakansii_tehspecialists`, `job_python`), приоритет KZT / Kaspi / Halyk / Freedom / Bereke.
+2. `--preset crypto_bounty_hunter` — Superteam Earn + GitHub/Opire/TON баунти + `web3hiring` + `cryptojobslist`.
+3. `--preset appsec_auditor` — AppSec, пентест и аудит смарт-контрактов на GitHub и Superteam.
+4. `--preset python_bot_sniper` — Python, Telegram-боты, парсеры: прямые TG-каналы + HN Freelance + GitHub.
+5. `--preset full_radar` — полный мультиконтурный радар по всем чистым источникам по умолчанию.
 
 ---
 
-## 5. Быстрый старт и CLI команды
+## 3. Защитные экраны (0-token Shield)
 
-1. **Живое сканирование с пресетом:**
-   ```bash
-   python live_radar_scan.py --preset crypto_bounty_hunter --use-llm
-   ```
-2. **Запуск Веб-панели управления:**
-   ```bash
-   python web_dashboard.py --port 4000
-   ```
-3. **Аудит источников и таблица здоровья (Leaderboard):**
-   ```bash
-   python audit_sources.py --sources superteam,tg_web,github,rss --json-out audit_report.json
-   ```
-4. **Комплексный бенчмарк радара:**
-   ```bash
-   python radar_benchmark.py --json-out benchmark_report.json
-   ```
+* **`docs_and_kyc_shield.py` (`STRICT_PLATFORM_WALL=1`):** 5-категорийный щит — блокирует KYC-биржи (`FL.ru`, `Kwork`, `Freelancehunt`, `Upwork`, `Fiverr`, `HH`, `Deel`, `Solar Staff`, `EasyStaff`, `Консоль.Про`, `СБР`, `Сейф`), юрлица/налоги (`ИП`, `ТОО`, `ООО`, `СЗ`, `НПД`, `Мой налог`, `УСН`, `ЕНПФ`, `ОСМС`, `ЭСФ`, `АВР`, `СНТ`, `БИН`), договоры/HR (`ГПХ`, `ТК РК/РФ`, `скан паспорта`, `удостоверение личности`, `проверка СБ`) и глобальный KYC/tax (`W-2`, `W-8BEN`, `1099`, `Stripe Connect KYC`).
+* **`direct_contact_verifier.py`:** проверяет наличие прямого контакта вне площадок-посредников.
+* **`non_dev_filter.py` & `order_heuristics.py`:** отсекают не-разработку и скрытые HR-вакансии.
+* **`scam_guard.py` & `payment_policy.detect_bounty_trap`:** блокируют крипто-сигналы, дрейнеры, аренду аккаунтов, $1 prompt-injection баунти.
+
+---
+
+## 4. Исключённые / Заблокированные Источники (Purged)
+
+* **`fl.ru` (RSS cat 5 & 2):** удалён — требует паспорт/СБР и платный PRO для откликов (0% чистоты).
+* **`freelancehunt.com`:** удалён — верификация личности и Сейф (0% чистоты).
+* **`it_zakazy`, `zablik_orders`, `workmasterit`, `theyseeku`, `job_developer`:** удалены — TG-зеркала со скрытыми inline-кнопками на `kwork.ru`, `fl.ru`, `intwork.top`, `finder.work` (0% чистоты).
+* **`zakazy_it`, `freevacanciesit`, `cryptocurrencyjobs.co`:** удалены — paywall LeadRadar, HR-вакансии и требования ИП/договоров.
+
+---
+
+## 5. Полезные CLI-команды
+
+```bash
+# Аудит чистоты всех источников (проверка на скрытые KYC-ссылки)
+python kyc_platform_audit.py --sources superteam,tg_web,github,rss
+
+# Живое сканирование + автономный HTML-отчёт
+python live_radar_scan.py --sources superteam,tg_web,github,rss --use-llm --export-html scan.html
+
+# Сканирование прямых KZ/CIS заказов
+python live_radar_scan.py --preset kz_kzt_focus --use-llm
+
+# 10-стадийный anti-ReDoS бенчмарк
+python radar_benchmark.py --count 1000
+```
