@@ -400,6 +400,17 @@ class ScoutService:
                 return False
         return bool(getattr(self.config, "strict_platform_wall", True))
 
+    def is_us_usd_card_mode(self) -> bool:
+        """Return True when US USD-to-Card mode is enabled (fiat USD to bank card, zero crypto, zero W-2/US-only)."""
+        raw = self._safe_get_setting("us_usd_card_mode")
+        if raw is not None and raw.strip() != "":
+            low = raw.strip().lower()
+            if low in _TRUTHY_VALUES:
+                return True
+            if low in _FALSY_VALUES:
+                return False
+        return bool(getattr(self.config, "us_usd_card_mode", False))
+
     def _default_external_sources(self) -> list[ExternalSource]:
         sources: list[ExternalSource] = []
         for sub in self.config.reddit_subreddits:

@@ -595,6 +595,7 @@ def prefilter_post(
     outbound_urls: Sequence[str] = (),
     source_key: str = "",
     strict_platform_wall: bool = True,
+    us_usd_card_mode: bool = False,
 ) -> tuple[bool, str]:
     """Fast zero-token regex pre-filter executed before any LLM request."""
     combined = _normalize_whitespace(f"{title} {text}" if title else text)
@@ -607,6 +608,22 @@ def prefilter_post(
     flair_clean = _normalize_whitespace(flair)
     if flair_clean and _CLOSED_OR_FOR_HIRE_FLAIR_RE.match(flair_clean):
         return False, f"stop_flair:{flair_clean.lower()}"
+
+    if us_usd_card_mode:
+        try:
+            from us_usd_policy import inspect_us_usd_order
+
+            us_verdict = inspect_us_usd_order(
+                scan_text,
+                title=title,
+                url=url,
+                source_key=source_key,
+                require_explicit_usd=False,
+            )
+            if not us_verdict.allowed and us_verdict.reject_reason:
+                return False, us_verdict.reject_reason
+        except Exception:
+            pass
 
     if _has_kyc_trap(scan_text):
         return False, "stop_word:kyc"

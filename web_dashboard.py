@@ -983,6 +983,20 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_html(HTTPStatus.OK, _DASHBOARD_HTML)
             return
 
+        if path.startswith("/api/us/"):
+            from us_dashboard_routes import USDashboardHandler
+
+            us_handler = getattr(self.server, "_us_dashboard_handler", None)
+            if us_handler is None:
+                us_handler = USDashboardHandler(self.server.storage)
+                self.server._us_dashboard_handler = us_handler
+            with self.server.storage_lock:
+                res = us_handler.handle_get(path, qs)
+            if res is not None:
+                status_code, body = res
+                self._send_json(HTTPStatus(status_code), body)
+                return
+
         if path == "/api/health":
             with self.server.storage_lock:
                 stats = self.server.storage.get_stats()
@@ -1172,6 +1186,24 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+
+        if path.startswith("/api/us/"):
+            payload, err = self._read_json_body()
+            if payload is None:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": err})
+                return
+            from us_dashboard_routes import USDashboardHandler
+
+            us_handler = getattr(self.server, "_us_dashboard_handler", None)
+            if us_handler is None:
+                us_handler = USDashboardHandler(self.server.storage)
+                self.server._us_dashboard_handler = us_handler
+            with self.server.storage_lock:
+                res = us_handler.handle_post(path, payload)
+            if res is not None:
+                status_code, body = res
+                self._send_json(HTTPStatus(status_code), body)
+                return
 
         if path == "/api/watchlist":
             payload, err = self._read_json_body()

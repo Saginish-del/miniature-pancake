@@ -101,6 +101,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="",
         help="Optional curated source preset (kz_kzt_focus, crypto_bounty_hunter, appsec_auditor, python_bot_sniper, full_radar).",
     )
+    parser.add_argument(
+        "--us-usd-card",
+        action="store_true",
+        help="US USD-to-Card mode: scan US remote/contract sources paid in real USD fiat to bank card; excludes crypto-only & W-2/US-resident-only.",
+    )
+    parser.add_argument(
+        "--export-us-html",
+        type=str,
+        default="",
+        help="Export US USD-to-Card HTML report when --us-usd-card is active.",
+    )
     parser.add_argument("--limit", type=int, default=25, help="Max orders to display (default: 25).")
     parser.add_argument("--json-out", default="", help="Optional path to write full JSON report.")
     parser.add_argument("--export-md", default="", help="Optional path to export leads as Markdown.")
@@ -552,6 +563,26 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = parse_args(argv)
+    from source_presets import is_us_usd_card_preset
+
+    if args.us_usd_card or is_us_usd_card_preset(args.preset or ""):
+        from us_pipeline_runner import format_us_scan_cli_report, run_us_usd_card_scan
+
+        export_html_path = args.export_us_html or args.export_html or None
+        export_json_path = args.json_out or None
+        min_budget_usd = max(args.min_budget, 150.0) if args.min_budget else 150.0
+        report = asyncio.run(
+            run_us_usd_card_scan(
+                limit=args.limit,
+                min_score=args.min_score,
+                min_budget_usd=min_budget_usd,
+                export_html_path=export_html_path,
+                export_json_path=export_json_path,
+            )
+        )
+        print(format_us_scan_cli_report(report))
+        return 0
+
     report = asyncio.run(run_scan(args))
     print_report(report, args.limit, min_budget_usd=args.min_budget)
     if args.json_out:

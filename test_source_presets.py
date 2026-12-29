@@ -35,6 +35,9 @@ EXPECTED_PRESET_NAMES = (
     "appsec_auditor",
     "python_bot_sniper",
     "full_radar",
+    "us_usd_card_hunter",
+    "us_startup_contracts",
+    "us_high_ticket_dev",
 )
 
 
@@ -44,7 +47,7 @@ class TestSourcePresets(unittest.TestCase):
     def test_all_five_presets_exist_in_registry_and_list(self) -> None:
         self.assertEqual(tuple(RADAR_PRESETS.keys()), EXPECTED_PRESET_NAMES)
         presets = list_presets()
-        self.assertEqual(len(presets), 5)
+        self.assertEqual(len(presets), len(EXPECTED_PRESET_NAMES))
         self.assertEqual(tuple(p.name for p in presets), EXPECTED_PRESET_NAMES)
         for key, preset in RADAR_PRESETS.items():
             self.assertIsInstance(preset, RadarPreset)

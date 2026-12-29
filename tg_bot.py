@@ -676,6 +676,11 @@ class ScoutBot:
         self.router.message.register(self._handle_search, Command("search"))
         self.router.message.register(self._handle_nodocs, Command("nodocs"))
         self.router.message.register(self._handle_strictdocs, Command("strictdocs"))
+        self.router.message.register(self._handle_usmode, Command("usmode"))
+        self.router.message.register(self._handle_usscan, Command("usscan"))
+        self.router.message.register(self._handle_uscalc, Command("uscalc"))
+        self.router.message.register(self._handle_uspayouts, Command("uspayouts"))
+        self.router.message.register(self._handle_uspitch, Command("uspitch"))
         self.router.message.register(self._handle_crm, Command("crm"))
         self.router.message.register(self._handle_bounties, Command("bounties"))
         self.router.message.register(self._handle_export, Command("export"))
@@ -869,6 +874,80 @@ class ScoutBot:
             else "⚠️ Выключен (допускает биржи с KYC)"
         )
         await message.answer(f"Щит от KYC-бирж и платформ: <b>{state_text}</b>")
+
+    def _is_us_usd_card_mode(self) -> bool:
+        raw = self.storage.get_setting("us_usd_card_mode")
+        if raw is not None and str(raw).strip() != "":
+            low = str(raw).strip().lower()
+            if low in ("1", "true", "yes", "on"):
+                return True
+            if low in ("0", "false", "no", "off"):
+                return False
+        return bool(getattr(self.config, "us_usd_card_mode", False))
+
+    def _get_us_payout_store(self) -> Any:
+        from us_payout_tracker import USPayoutStore
+
+        store = getattr(self, "_us_payout_store", None)
+        if store is None:
+            db_path = getattr(self.storage, "db_path", None)
+            if db_path and str(db_path) != ":memory:":
+                store = USPayoutStore(Path(str(db_path)).with_name("us_payouts.db"))
+            else:
+                store = USPayoutStore(":memory:")
+            self._us_payout_store = store
+        return store
+
+    async def _handle_usmode(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        from us_bot_commands import handle_usmode_command
+
+        raw_arg = _extract_command_arg(message.text)
+        new_state, reply = handle_usmode_command(raw_arg, current_enabled=self._is_us_usd_card_mode())
+        self.storage.set_setting("us_usd_card_mode", "1" if new_state else "0")
+        await message.answer(reply)
+
+    async def _handle_uscalc(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        from us_bot_commands import handle_uscalc_command
+
+        raw_arg = _extract_command_arg(message.text)
+        await message.answer(handle_uscalc_command(raw_arg))
+
+    async def _handle_uspayouts(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        from us_bot_commands import handle_uspayouts_command
+
+        raw_arg = _extract_command_arg(message.text)
+        await message.answer(handle_uspayouts_command(raw_arg, store=self._get_us_payout_store()))
+
+    async def _handle_uspitch(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        from us_bot_commands import handle_uspitch_command
+
+        raw_arg = _extract_command_arg(message.text)
+        if not raw_arg.isdigit():
+            await message.answer("Используйте: <code>/uspitch &lt;lead_id&gt;</code>")
+            return
+        lead = self.storage.get_lead(int(raw_arg))
+        if lead is None:
+            await message.answer(f"Лид #{raw_arg} не найден.")
+            return
+        await message.answer(handle_uspitch_command(lead))
+
+    async def _handle_usscan(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        from us_bot_commands import handle_usscan_command
+
+        raw_arg = _extract_command_arg(message.text)
+        await message.answer("🇺🇸 Запускаю живой скан US USD → Card (без крипты и W-2)...")
+        reply = await handle_usscan_command(raw_arg, limit=8)
+        await message.answer(reply)
 
     def _get_crm_store(self) -> Any:
         from lead_crm import LeadCRMStore

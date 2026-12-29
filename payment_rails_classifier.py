@@ -17,10 +17,18 @@ from payment_policy import (
     detect_kzt_payment_extended,
     detect_legal_docs_requirement,
 )
+from us_usd_policy import inspect_us_usd_order
+
+try:
+    from usd_card_payout_calculator import recommend_best_rail_for_amount
+except ImportError:  # pragma: no cover - optional sibling module
+    recommend_best_rail_for_amount = None  # type: ignore[assignment]
 
 __all__ = [
     "PaymentRailProfile",
+    "USCardRailProfile",
     "classify_payment_rail",
+    "classify_us_card_rail",
 ]
 
 # ---------------------------------------------------------------------------
@@ -148,9 +156,20 @@ _GLOBAL_DIRECT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("cashapp", re.compile(r"\bcash\s*app\b", re.IGNORECASE)),
 )
 
+_US_CARD_DIRECT_RAILS: frozenset[str] = frozenset(
+    {"paysend", "visa_direct", "mastercard_send"}
+)
+_US_REMITTANCE_RAILS: frozenset[str] = frozenset(
+    {"wise", "payoneer", "remitly", "revolut"}
+)
+_US_BANK_WIRE_RAILS: frozenset[str] = frozenset({"swift_wire"})
+_KZ_CARD_SUPPORTED_RAILS: frozenset[str] = (
+    _US_CARD_DIRECT_RAILS | _US_REMITTANCE_RAILS | _US_BANK_WIRE_RAILS
+)
+
 
 # ---------------------------------------------------------------------------
-# Data model
+# Data models
 # ---------------------------------------------------------------------------
 
 
@@ -163,6 +182,18 @@ class PaymentRailProfile:
     methods: list[str]
     badge: str
     is_no_docs_friendly: bool
+
+
+@dataclass(slots=True, frozen=True)
+class USCardRailProfile:
+    """Classified US USD-to-card payout rail profile for an order."""
+
+    rail_category: str
+    detected_rails: tuple[str, ...]
+    recommended_rail: str
+    supports_kz_card: bool
+    blocked: bool
+    reason: str
 
 
 # ---------------------------------------------------------------------------
@@ -237,6 +268,44 @@ def _detect_methods(
         if pattern.search(text):
             _append_unique(methods, canonical)
     return methods
+
+
+def _extract_recommended_rail_name(
+    detected_rails: tuple[str, ...],
+    estimated_usd: float | None,
+) -> str:
+    """Return the best payout rail name using the calculator when available."""
+    if (
+        recommend_best_rail_for_amount is not None
+        and estimated_usd is not None
+        and estimated_usd > 0
+    ):
+        try:
+            rec = recommend_best_rail_for_amount(float(estimated_usd))
+            if isinstance(rec, str) and rec.strip():
+                return rec.strip()
+            if isinstance(rec, dict):
+                for key in ("rail", "recommended_rail", "rail_name", "name"):
+                    val = rec.get(key)
+                    if isinstance(val, str) and val.strip():
+                        return val.strip()
+            for attr in ("rail", "recommended_rail", "rail_name", "name"):
+                val = getattr(rec, attr, None)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
+        except Exception:
+            pass
+
+    for rail in detected_rails:
+        if rail in _US_CARD_DIRECT_RAILS:
+            return rail
+    for rail in detected_rails:
+        if rail in _US_REMITTANCE_RAILS:
+            return rail
+    for rail in detected_rails:
+        if rail in _US_BANK_WIRE_RAILS:
+            return rail
+    return detected_rails[0] if detected_rails else ""
 
 
 # ---------------------------------------------------------------------------
@@ -364,4 +433,103 @@ def classify_payment_rail(
         methods=[],
         badge=_BADGE_UNKNOWN,
         is_no_docs_friendly=False,
+    )
+
+
+def classify_us_card_rail(
+    text: str,
+    *,
+    title: str = "",
+    url: str = "",
+    source_key: str = "",
+    location: str = "",
+    budget_hint: str = "",
+    estimated_usd: float | None = None,
+) -> USCardRailProfile:
+    """Classify a US USD-to-card payout rail using policy and fee calculator.
+
+    Categories:
+    - ``crypto_only_excluded`` (blocked): crypto/stablecoin/token/Web3 payouts.
+    - ``us_w2_us_only_wall`` (blocked): W-2, US-resident/citizen-only, SSN/W-9.
+    - ``platform_escrow_kyc`` (blocked): Upwork/Fiverr/FL/Kwork/KYC walls.
+    - ``us_usd_card_direct``: Paysend, Visa Direct, Mastercard Send.
+    - ``us_usd_remittance``: Wise, Payoneer, Remitly, Revolut.
+    - ``us_usd_bank_wire``: SWIFT / international wire.
+    - ``unknown``: unrecognized or non-USD orders.
+    """
+    verdict = inspect_us_usd_order(
+        text,
+        title=title,
+        url=url,
+        source_key=source_key,
+        location=location,
+        budget_hint=budget_hint,
+        require_us_signal=False,
+        require_explicit_usd=False,
+    )
+    detected = verdict.detected_card_rails
+
+    if verdict.crypto_rejected:
+        return USCardRailProfile(
+            rail_category="crypto_only_excluded",
+            detected_rails=detected,
+            recommended_rail="",
+            supports_kz_card=False,
+            blocked=True,
+            reason=verdict.reject_reason,
+        )
+
+    if verdict.us_residency_w2_rejected:
+        return USCardRailProfile(
+            rail_category="us_w2_us_only_wall",
+            detected_rails=detected,
+            recommended_rail="",
+            supports_kz_card=False,
+            blocked=True,
+            reason=verdict.reject_reason,
+        )
+
+    if verdict.reject_reason.startswith("us_platform_wall:"):
+        return USCardRailProfile(
+            rail_category="platform_escrow_kyc",
+            detected_rails=detected,
+            recommended_rail="",
+            supports_kz_card=False,
+            blocked=True,
+            reason=verdict.reject_reason,
+        )
+
+    if not verdict.allowed:
+        return USCardRailProfile(
+            rail_category="unknown",
+            detected_rails=detected,
+            recommended_rail="",
+            supports_kz_card=False,
+            blocked=True,
+            reason=verdict.reject_reason,
+        )
+
+    if any(r in _US_CARD_DIRECT_RAILS for r in detected):
+        rail_category = "us_usd_card_direct"
+        reason = "direct_card_rail_detected"
+    elif any(r in _US_REMITTANCE_RAILS for r in detected):
+        rail_category = "us_usd_remittance"
+        reason = "remittance_rail_detected"
+    elif any(r in _US_BANK_WIRE_RAILS for r in detected):
+        rail_category = "us_usd_bank_wire"
+        reason = "bank_wire_rail_detected"
+    else:
+        rail_category = "unknown"
+        reason = "no_us_card_rail_detected"
+
+    supports_kz_card = any(r in _KZ_CARD_SUPPORTED_RAILS for r in detected)
+    recommended_rail = _extract_recommended_rail_name(detected, estimated_usd)
+
+    return USCardRailProfile(
+        rail_category=rail_category,
+        detected_rails=detected,
+        recommended_rail=recommended_rail,
+        supports_kz_card=supports_kz_card,
+        blocked=False,
+        reason=reason,
     )

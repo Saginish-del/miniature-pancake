@@ -1,0 +1,297 @@
+{
+  "version": "4.0",
+  "schema": "tg-scout.us-usd-card-policy.v1",
+  "us_client_signals": {
+    "keywords": [
+      "USD",
+      "US Dollar",
+      "$",
+      "US client",
+      "US company",
+      "US startup",
+      "Silicon Valley",
+      "Y Combinator",
+      "YC backed",
+      "Series A",
+      "Series B",
+      "Delaware C-Corp",
+      "US-based client",
+      "US tech company"
+    ],
+    "timezones": [
+      "EST",
+      "EDT",
+      "PST",
+      "PDT",
+      "CST",
+      "CDT",
+      "MST",
+      "MDT",
+      "Eastern Time",
+      "Pacific Time",
+      "Central Time"
+    ],
+    "cities_states": [
+      "San Francisco",
+      "New York",
+      "NYC",
+      "Austin",
+      "Seattle",
+      "Boston",
+      "Los Angeles",
+      "Chicago",
+      "Denver",
+      "Miami",
+      "California",
+      "Texas",
+      "Washington",
+      "Massachusetts",
+      "Florida"
+    ]
+  },
+  "crypto_only_block": {
+    "tokens": [
+      "USDT",
+      "USDC",
+      "USDG",
+      "DAI",
+      "BUSD",
+      "TON",
+      "SOL",
+      "Solana",
+      "ETH",
+      "BTC"
+    ],
+    "platforms": [
+      "Superteam",
+      "Dework",
+      "Gitcoin",
+      "token grant",
+      "airdrop",
+      "web3 wallet payout",
+      "MetaMask",
+      "Phantom"
+    ],
+    "chains": [
+      "TRC20",
+      "ERC20",
+      "BEP20",
+      "SPL"
+    ],
+    "phrases": [
+      "paid in crypto",
+      "crypto only",
+      "web3 payment",
+      "crypto bounty"
+    ]
+  },
+  "us_residency_w2_walls": {
+    "w2_and_employment": [
+      "W-2",
+      "W2 only",
+      "full-time employee benefits",
+      "401k matching",
+      "no C2C",
+      "no corp-to-corp",
+      "no international contractors",
+      "US payroll only",
+      "W2 position"
+    ],
+    "residency_and_work_auth": [
+      "US citizens only",
+      "US residents only",
+      "must reside in the US",
+      "US-based only",
+      "must be located in the United States",
+      "authorized to work in the US",
+      "no visa sponsorship",
+      "Green Card required",
+      "permanent resident",
+      "E-Verify",
+      "US work permit"
+    ],
+    "us_tax_and_identity": [
+      "SSN required",
+      "Social Security Number",
+      "ITIN",
+      "W-9 required",
+      "US bank account required",
+      "domestic ACH only",
+      "US LLC required",
+      "US EIN required"
+    ],
+    "clearance_and_onsite": [
+      "security clearance",
+      "Secret clearance",
+      "TS/SCI",
+      "ITAR",
+      "FedRAMP US person",
+      "on-site in",
+      "hybrid in NYC",
+      "hybrid in SF",
+      "hybrid in Austin",
+      "hybrid in LA",
+      "hybrid in Chicago"
+    ]
+  },
+  "worldwide_friendly_signals": [
+    "worldwide",
+    "work from anywhere",
+    "global remote",
+    "async",
+    "international contractors welcome",
+    "UTC",
+    "EMEA/APAC/Global",
+    "non-US contractors",
+    "1099/international invoice",
+    "global payout",
+    "remote worldwide"
+  ],
+  "card_payout_rails": {
+    "wise": {
+      "display_name": "Wise",
+      "supports_kz_card": true,
+      "typical_fee_pct": 0.6,
+      "fixed_fee_usd": 2.0,
+      "eta_hours_min": 0,
+      "eta_hours_max": 24,
+      "docs_friction": "minimal",
+      "keywords": ["wise", "transferwise", "wise payout", "wise account"]
+    },
+    "payoneer": {
+      "display_name": "Payoneer",
+      "supports_kz_card": true,
+      "typical_fee_pct": 2.0,
+      "fixed_fee_usd": 3.0,
+      "eta_hours_min": 2,
+      "eta_hours_max": 48,
+      "docs_friction": "light",
+      "keywords": ["payoneer", "payoneer card", "payoneer payout"]
+    },
+    "paysend": {
+      "display_name": "Paysend",
+      "supports_kz_card": true,
+      "typical_fee_pct": 1.5,
+      "fixed_fee_usd": 1.5,
+      "eta_hours_min": 0,
+      "eta_hours_max": 2,
+      "docs_friction": "minimal",
+      "keywords": ["paysend", "paysend link"]
+    },
+    "remitly": {
+      "display_name": "Remitly",
+      "supports_kz_card": true,
+      "typical_fee_pct": 1.0,
+      "fixed_fee_usd": 2.0,
+      "eta_hours_min": 0,
+      "eta_hours_max": 24,
+      "docs_friction": "minimal",
+      "keywords": ["remitly"]
+    },
+    "visa_direct": {
+      "display_name": "Visa Direct",
+      "supports_kz_card": true,
+      "typical_fee_pct": 1.5,
+      "fixed_fee_usd": 0.0,
+      "eta_hours_min": 0,
+      "eta_hours_max": 1,
+      "docs_friction": "minimal",
+      "keywords": ["visa direct", "payout to visa", "push to card"]
+    },
+    "mastercard_send": {
+      "display_name": "Mastercard Send",
+      "supports_kz_card": true,
+      "typical_fee_pct": 1.5,
+      "fixed_fee_usd": 0.0,
+      "eta_hours_min": 0,
+      "eta_hours_max": 1,
+      "docs_friction": "minimal",
+      "keywords": ["mastercard send", "payout to mastercard"]
+    },
+    "swift_wire": {
+      "display_name": "SWIFT Bank Wire",
+      "supports_kz_card": true,
+      "typical_fee_pct": 0.5,
+      "fixed_fee_usd": 25.0,
+      "eta_hours_min": 24,
+      "eta_hours_max": 120,
+      "docs_friction": "medium",
+      "keywords": ["swift wire", "bank wire transfer", "international wire"]
+    },
+    "revolut": {
+      "display_name": "Revolut",
+      "supports_kz_card": false,
+      "typical_fee_pct": 0.5,
+      "fixed_fee_usd": 0.0,
+      "eta_hours_min": 0,
+      "eta_hours_max": 2,
+      "docs_friction": "light",
+      "keywords": ["revolut"]
+    },
+    "paypal_to_card": {
+      "display_name": "PayPal to Card",
+      "supports_kz_card": true,
+      "typical_fee_pct": 3.0,
+      "fixed_fee_usd": 0.0,
+      "eta_hours_min": 0,
+      "eta_hours_max": 24,
+      "docs_friction": "light",
+      "keywords": ["paypal", "paypal invoice"]
+    },
+    "stripe_direct": {
+      "display_name": "Stripe Direct Payout",
+      "supports_kz_card": true,
+      "typical_fee_pct": 2.9,
+      "fixed_fee_usd": 0.3,
+      "eta_hours_min": 24,
+      "eta_hours_max": 48,
+      "docs_friction": "light",
+      "keywords": ["stripe", "stripe invoice", "pay via card"]
+    },
+    "direct_usd_invoice": {
+      "display_name": "Direct USD Invoice",
+      "supports_kz_card": true,
+      "typical_fee_pct": 1.0,
+      "fixed_fee_usd": 0.0,
+      "eta_hours_min": 24,
+      "eta_hours_max": 72,
+      "docs_friction": "minimal",
+      "keywords": ["usd invoice", "fiat invoice", "direct usd wire"]
+    }
+  },
+  "negation_phrases": [
+    "no crypto",
+    "not crypto",
+    "fiat only",
+    "no W-2 required",
+    "not US-only",
+    "no SSN required",
+    "no sponsorship needed because contractor",
+    "not on-site",
+    "remote worldwide okay",
+    "international contractors allowed",
+    "no SSN/ITIN needed"
+  ],
+  "usd_rate_tiers": {
+    "lowball": {
+      "max_hourly_usd": 20,
+      "max_fixed_usd": 150
+    },
+    "fair": {
+      "min_hourly_usd": 20,
+      "max_hourly_usd": 45,
+      "min_fixed_usd": 150,
+      "max_fixed_usd": 1000
+    },
+    "strong": {
+      "min_hourly_usd": 45,
+      "max_hourly_usd": 90,
+      "min_fixed_usd": 1000,
+      "max_fixed_usd": 3000
+    },
+    "premium": {
+      "min_hourly_usd": 90,
+      "min_fixed_usd": 3000
+    }
+  }
+}

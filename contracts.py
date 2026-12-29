@@ -784,6 +784,7 @@ class BotConfig:
     crypto_only_external: bool = False
     no_legal_docs_only: bool = True
     strict_platform_wall: bool = True
+    us_usd_card_mode: bool = False
     auto_draft_enabled: bool = True
     external_poll_interval_sec: int = DEFAULT_EXTERNAL_POLL_INTERVAL_SEC
 
@@ -1063,6 +1064,7 @@ def load_bot_config(
     crypto_only_external = _parse_bool_env("CRYPTO_ONLY_EXTERNAL", False)
     no_legal_docs_only = _parse_bool_env("NO_LEGAL_DOCS_ONLY", True)
     strict_platform_wall = _parse_bool_env("STRICT_PLATFORM_WALL", True)
+    us_usd_card_mode = _parse_bool_env("US_USD_CARD_MODE", False)
     auto_draft_enabled = _parse_bool_env("AUTO_DRAFT_ENABLED", True)
 
     return BotConfig(
@@ -1119,6 +1121,7 @@ def load_bot_config(
         crypto_only_external=crypto_only_external,
         no_legal_docs_only=no_legal_docs_only,
         strict_platform_wall=strict_platform_wall,
+        us_usd_card_mode=us_usd_card_mode,
         auto_draft_enabled=auto_draft_enabled,
         external_poll_interval_sec=external_poll_interval_sec,
     )

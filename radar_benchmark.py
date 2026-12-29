@@ -37,6 +37,12 @@ from payment_policy import (
     detect_legal_docs_requirement,
 )
 from scam_guard import assess_order_risk
+from us_client_vetting import vet_us_client
+from us_rate_normalizer import parse_us_rate
+from us_scoring_engine import evaluate_us_usd_card_order
+from us_timezone_overlap import analyze_us_timezone_overlap
+from us_usd_policy import inspect_us_usd_order
+from usd_card_payout_calculator import compare_usd_card_payouts
 
 DEFAULT_COUNT = 1000
 DEFAULT_LEADS_COUNT = 250
@@ -228,6 +234,53 @@ _BASE_POSTS: tuple[SamplePost, ...] = (
         stack=("python", "cli"),
         budget_usd=105.0,
     ),
+    SamplePost(
+        text=(
+            "[Hiring] US startup (Austin, TX, LLC) seeking a worldwide remote Python/FastAPI "
+            "contractor for an API integration. Budget: $55-$75/hr paid in real fiat USD via "
+            "Wise or Paysend to bank card. Async remote, EST overlap 2 hours."
+        ),
+        title="Remote Python/FastAPI Contractor (USD Fiat)",
+        source_type=SOURCE_RSS,
+        source_key="weworkremotely.com",
+        stack=("python", "fastapi"),
+        budget_usd=1200.0,
+    ),
+    SamplePost(
+        text=(
+            "Senior Backend Engineer (W-2 only, no C2C, no sponsorship). US citizens only, "
+            "must reside in the United States, active security clearance required. "
+            "On-site in New York City. Compensation: $140,000 - $170,000 USD/yr."
+        ),
+        title="Senior Backend Engineer - US Only W-2",
+        source_type=SOURCE_RSS,
+        source_key="remotive.com",
+        stack=("python", "go"),
+        budget_usd=155000.0,
+    ),
+    SamplePost(
+        text=(
+            "Web3 DAO token bounty: build Discord bot and subgraph indexer. "
+            "Crypto only payout: 800 USDC or 5 SOL via Phantom wallet. No fiat USD."
+        ),
+        title="Web3 Token Bounty - Crypto Only",
+        source_type=SOURCE_GITHUB,
+        source_key="web3-dao/bounties",
+        stack=("python", "solana"),
+        budget_usd=800.0,
+    ),
+    SamplePost(
+        text=(
+            "[Hiring] US agency (Delaware Inc.) needs Playwright scraper + Postgres pipeline. "
+            "$1,800 fixed price paid in USD via Payoneer or Visa Direct. "
+            "Open to international contractors anywhere, PST flexible."
+        ),
+        title="Playwright Scraper Fixed USD Contract",
+        source_type=SOURCE_RSS,
+        source_key="remoteok.com",
+        stack=("python", "playwright", "postgres"),
+        budget_usd=1800.0,
+    ),
 )
 
 
@@ -249,6 +302,10 @@ def build_adversarial_posts() -> list[SamplePost]:
         "+7 701 " + "123 45 67 " * 250,
         "a" * 4000 + " 100-200k ₸/hr",
         "bounty " * 400 + "contract required? no contract!",
+        "USD " * 500 + "no crypto " * 200 + "Wise $50-$75/hr",
+        "W-2 only " * 300 + "not US-only " * 200 + "SSN W-9 required",
+        "EST PST CST MST " * 400 + "9am-5pm overlap worldwide async",
+        "CAD $ " * 400 + "AUD $ " * 400 + "$1,000,000,000,000/hr",
     ]
     return [
         SamplePost(
@@ -292,7 +349,7 @@ def build_synthetic_leads(count: int) -> list[Lead]:
             budget_usd = None if i % 6 == 0 else src.budget_usd
         else:
             src = _BASE_POSTS[i % base_len]
-            # Make unique variants so not everything collapses into 12 leads.
+            # Make unique variants so not everything collapses into 16 leads.
             text = f"{src.text} (ticket #{i}, module_{i % 37}, ref_{i})"
             contact = f"@client_{i}" if i % 2 == 0 else "в посте (см. ссылку)"
             budget_usd = src.budget_usd
@@ -417,6 +474,23 @@ def run_benchmark(
     def _stage_direct_contact(p: SamplePost) -> None:
         verify_direct_contact(p.text, source_type=p.source_type, source_key=p.source_key)
 
+    def _stage_us_usd_policy(p: SamplePost) -> None:
+        inspect_us_usd_order(p.text, title=p.title, source_key=p.source_key)
+
+    def _stage_us_rate_normalizer(p: SamplePost) -> None:
+        parse_us_rate(p.text, title=p.title)
+
+    def _stage_us_client_vetting(p: SamplePost) -> None:
+        vet_us_client(p.text, title=p.title)
+
+    def _stage_us_timezone_overlap(p: SamplePost) -> None:
+        analyze_us_timezone_overlap(p.text, title=p.title)
+
+    def _stage_us_scoring_and_card_calc(p: SamplePost) -> None:
+        evaluate_us_usd_card_order(p.text, title=p.title)
+        gross = p.budget_usd if (p.budget_usd is not None and p.budget_usd > 0.0) else 500.0
+        compare_usd_card_payouts(gross, target_currency="USD_CARD")
+
     per_post_stages: list[tuple[str, Callable[[SamplePost], object]]] = [
         ("payment_policy (3 checks)", _stage_payment),
         ("docs_and_kyc_shield.inspect", _stage_docs_shield),
@@ -427,13 +501,18 @@ def run_benchmark(
         ("llm_filter.prefilter_post", _stage_prefilter),
         ("non_dev_filter.detect_non_dev_or_news", _stage_non_dev),
         ("scam_guard.assess_order_risk", _stage_scam_guard),
+        ("us_usd_policy", _stage_us_usd_policy),
+        ("us_rate_normalizer", _stage_us_rate_normalizer),
+        ("us_client_vetting", _stage_us_client_vetting),
+        ("us_timezone_overlap", _stage_us_timezone_overlap),
+        ("us_scoring_and_card_calc", _stage_us_scoring_and_card_calc),
     ]
 
     throughput_results: list[StageResult] = [
         _run_stage(name, posts, fn) for name, fn in per_post_stages
     ]
 
-    # Stage 6: cross-source deduplication on mixed leads.
+    # Stage 10: cross-source deduplication on mixed leads.
     t0 = time.perf_counter()
     deduped, removed = deduplicate_leads(leads, threshold=0.68)
     dedup_ms = (time.perf_counter() - t0) * 1000.0
@@ -493,7 +572,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=int,
         default=DEFAULT_COUNT,
         help=f"Number of synthetic posts per per-post stage (default: {DEFAULT_COUNT}).",
-    ),
+    )
     parser.add_argument(
         "--leads",
         type=int,

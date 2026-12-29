@@ -13,6 +13,7 @@ import re
 from contracts import Lead, SOURCE_GITHUB, SOURCE_REDDIT, SOURCE_SUPERTEAM
 from order_heuristics import classify_order_niche
 from payment_policy import detect_crypto_payment_extended, detect_kzt_payment_extended
+from us_outreach_composer import compose_us_outreach
 
 __all__ = [
     "MAX_SHORT_DM_LEN",
@@ -54,6 +55,12 @@ class ProposalPack:
     language: str
     niche: str
     payment_hook: str
+    follow_up: str = ""
+
+    @property
+    def full_proposal(self) -> str:
+        """Alias for detailed_bid."""
+        return self.detailed_bid
 
 
 _NICHE_PLAYBOOKS: dict[str, dict[str, object]] = {
@@ -353,10 +360,30 @@ def _format_github_claim(lead: Lead, niche_cfg: dict[str, object], top_stack: li
     return _cap_multiline(claim, MAX_GITHUB_CLAIM_LEN)
 
 
-def generate_proposal_pack(lead: Lead) -> ProposalPack:
+def generate_proposal_pack(lead: Lead, us_usd_card_mode: bool = False) -> ProposalPack:
     """Generate short DM, detailed bid, and English GitHub bounty claim for a lead."""
-    lang = _detect_language(lead)
     niche = classify_order_niche(f"{lead.title} {lead.text}", stack=lead.stack)
+    if us_usd_card_mode:
+        us_pack = compose_us_outreach(
+            lead.title,
+            lead.text,
+            company=str(getattr(lead, "company", "") or ""),
+            contact=str(getattr(lead, "contact", "") or getattr(lead, "author", "") or ""),
+            budget_usd=getattr(lead, "budget_usd", None),
+            stack=lead.stack,
+            detected_rails=getattr(lead, "payment_methods", ()) or (),
+        )
+        return ProposalPack(
+            short_dm=us_pack.short_dm,
+            detailed_bid=us_pack.cold_email,
+            github_claim=us_pack.github_claim,
+            language="en",
+            niche=niche,
+            payment_hook=us_pack.payment_clause,
+            follow_up=us_pack.follow_up_email,
+        )
+
+    lang = _detect_language(lead)
     cfg = _NICHE_PLAYBOOKS.get(niche, _NICHE_PLAYBOOKS["general_dev"])
     top_stack = _extract_top_stack(lead, limit=3)
     payment_hook, short_pay = _build_payment_terms(lead, lang)

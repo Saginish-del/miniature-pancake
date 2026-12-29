@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from typing import Sequence
 
+import us_usd_policy
+
 __all__ = [
     "detect_legal_docs_requirement",
     "detect_docs_or_kyc_wall",
@@ -20,6 +22,9 @@ __all__ = [
     "detect_crypto_payment_extended",
     "detect_bounty_trap",
     "is_crypto_or_kzt_payable",
+    "detect_us_usd_fiat_payment",
+    "detect_crypto_only_exclusion",
+    "is_us_usd_card_payable",
 ]
 
 # ---------------------------------------------------------------------------
@@ -582,3 +587,36 @@ def is_crypto_or_kzt_payable(text: str, *, source_key: str = "") -> bool:
     if detect_crypto_payment_extended(text, source_key=source_key)[0]:
         return True
     return detect_kzt_payment_extended(text)[0]
+
+
+def detect_us_usd_fiat_payment(text: str, *, title: str = '', budget_hint: str = '') -> tuple[bool, list[str]]:
+    """Detect USD fiat payment while rejecting crypto-only and non-USD currencies."""
+    is_usd_fiat, signals = us_usd_policy.detect_usd_fiat_signals(text, title=title, budget_hint=budget_hint)
+    crypto_rejected, _ = us_usd_policy.detect_crypto_only_payment(text, title=title)
+    if crypto_rejected:
+        return False, []
+    return is_usd_fiat, list(signals)
+
+
+def detect_crypto_only_exclusion(text: str, *, title: str = '', url: str = '', source_key: str = '', tags: Sequence[str] = ()) -> tuple[bool, str]:
+    """Detect if order is crypto-only / Web3 bounty."""
+    rejected, matches = us_usd_policy.detect_crypto_only_payment(text, title=title, url=url, source_key=source_key, tags=tags)
+    return rejected, f"crypto_only_excluded: {', '.join(matches[:3])}" if rejected else ""
+
+
+def is_us_usd_card_payable(text: str, *, title: str = '', url: str = '', source_key: str = '', location: str = '', budget_hint: str = '', tags: Sequence[str] = (), require_explicit_usd: bool = True) -> tuple[bool, str]:
+    """Check if order is USD-card payable, filtering out docs/KYC and non-compliant orders."""
+    # 1. Check docs/KYC
+    blocked, _, reason = detect_docs_or_kyc_wall(text, title=title, url=url, source_key=source_key)
+    if blocked:
+        return False, f"docs_kyc_wall: {reason}"
+    
+    # 2. Check US USD policy
+    verdict = us_usd_policy.inspect_us_usd_order(
+        text, title=title, url=url, source_key=source_key,
+        location=location, budget_hint=budget_hint, tags=tags,
+        require_explicit_usd=require_explicit_usd
+    )
+    if not verdict.allowed:
+        return False, verdict.reject_reason
+    return True, ""

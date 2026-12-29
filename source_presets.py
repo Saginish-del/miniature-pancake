@@ -32,6 +32,19 @@ _HN_FREELANCE_FEED = (
 _CRYPTOJOBSLIST_RSS = "https://cryptojobslist.com/rss"
 _TON_GRANTS_REPO = "ton-society/grants-and-bounties"
 
+_REMOTIVE_API = "https://remotive.com/api/remote-jobs"
+_JOBICY_API = "https://jobicy.com/api/v2/remote-jobs"
+_REMOTEOK_API = "https://remoteok.com/api"
+_HIMALAYAS_API = "https://himalayas.app/jobs/api"
+_WORKING_NOMADS_API = "https://www.workingnomads.com/api/exposed_jobs/"
+_WWR_PROGRAMMING_RSS = "https://weworkremotely.com/categories/remote-programming-jobs.rss"
+_WWR_FULLSTACK_RSS = "https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss"
+_WWR_DEVOPS_RSS = "https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss"
+_REALWORK_RSS = "https://realworkfromanywhere.com/feed"
+_AUTHENTIC_JOBS_RSS = "https://authenticjobs.com/feed/"
+_NODESK_RSS = "https://nodesk.co/feed.xml"
+_JOBSPRESSO_RSS = "https://jobspresso.co/feed/"
+
 _APPSEC_GITHUB_QUERIES: tuple[str, ...] = (
     'is:issue is:open ("security" OR "audit" OR "vulnerability" OR "pentest") ("bounty" OR "reward")',
     'is:issue is:open ("smart contract" OR "solidity" OR "ton" OR "func") ("audit" OR "bounty")',
@@ -171,6 +184,91 @@ RADAR_PRESETS: dict[str, RadarPreset] = {
         crypto_kzt_only=False,
         no_legal_docs_only=True,
     ),
+    "us_usd_card_hunter": RadarPreset(
+        name="us_usd_card_hunter",
+        title="US USD-to-Card Hunter (Wise / Payoneer / Direct USD)",
+        description=(
+            "US/Global remote USD-paid contracts with direct card/bank payouts "
+            "(Wise, Payoneer, SWIFT, Visa Direct) and zero crypto or W-2/US-only restrictions."
+        ),
+        sources=(SOURCE_RSS, SOURCE_GITHUB),
+        tg_web_channels=(),
+        github_queries=(
+            'is:issue is:open ("$500" OR "$1000") freelance OR contract -crypto -USDC -USDT -solana -ton',
+        ),
+        github_repos=(),
+        rss_feeds=(
+            _HN_FREELANCE_FEED,
+            _REMOTIVE_API,
+            _JOBICY_API,
+            _REMOTEOK_API,
+            _HIMALAYAS_API,
+            _WORKING_NOMADS_API,
+            _WWR_PROGRAMMING_RSS,
+            _WWR_FULLSTACK_RSS,
+            _WWR_DEVOPS_RSS,
+            _REALWORK_RSS,
+            _AUTHENTIC_JOBS_RSS,
+            _NODESK_RSS,
+            _JOBSPRESSO_RSS,
+        ),
+        superteam_targets=(),
+        min_score=70,
+        min_budget_usd=100.0,
+        crypto_kzt_only=False,
+        no_legal_docs_only=True,
+    ),
+    "us_startup_contracts": RadarPreset(
+        name="us_startup_contracts",
+        title="US Startup Founder Direct Contracts (USD Fiat)",
+        description=(
+            "Direct US startup founder and tech contracts paid in USD fiat via bank wire, "
+            "Wise, or card (HN, Himalayas, Remotive, GitHub USD issues)."
+        ),
+        sources=(SOURCE_RSS, SOURCE_GITHUB),
+        tg_web_channels=(),
+        github_queries=(
+            'is:issue is:open "contract" ("$500" OR "$1000" OR "$2000") -crypto -USDC -USDT',
+        ),
+        github_repos=(),
+        rss_feeds=(
+            _HN_FREELANCE_FEED,
+            _HIMALAYAS_API,
+            _REMOTIVE_API,
+            _REALWORK_RSS,
+        ),
+        superteam_targets=(),
+        min_score=72,
+        min_budget_usd=200.0,
+        crypto_kzt_only=False,
+        no_legal_docs_only=True,
+    ),
+    "us_high_ticket_dev": RadarPreset(
+        name="us_high_ticket_dev",
+        title="US High-Ticket Dev Contracts ($50+/hr, $1K+ USD)",
+        description=(
+            "High-ticket US & global remote development contracts ($50+/hr or $1,000+ USD fixed) "
+            "across HN, Himalayas, RemoteOK, WWR, and GitHub USD fiat issues."
+        ),
+        sources=(SOURCE_RSS, SOURCE_GITHUB),
+        tg_web_channels=(),
+        github_queries=(
+            'is:issue is:open ("$1000" OR "$2000" OR "$5000") contract -crypto -USDC -USDT',
+        ),
+        github_repos=(),
+        rss_feeds=(
+            _HN_FREELANCE_FEED,
+            _HIMALAYAS_API,
+            _REMOTEOK_API,
+            _WWR_PROGRAMMING_RSS,
+            _WWR_FULLSTACK_RSS,
+        ),
+        superteam_targets=(),
+        min_score=55,
+        min_budget_usd=500.0,
+        crypto_kzt_only=False,
+        no_legal_docs_only=True,
+    ),
 }
 
 
@@ -186,6 +284,16 @@ def get_preset(name: str) -> RadarPreset:
 def list_presets() -> list[RadarPreset]:
     """Return all curated presets in canonical display order."""
     return list(RADAR_PRESETS.values())
+
+
+def is_us_usd_card_preset(name: str) -> bool:
+    """Return True if the preset name refers to one of the US USD card presets."""
+    key = (name or "").strip().lower().replace("-", "_")
+    return key in {
+        "us_usd_card_hunter",
+        "us_startup_contracts",
+        "us_high_ticket_dev",
+    }
 
 
 def build_preset_sources(preset: RadarPreset) -> list[ExternalSource]:
@@ -219,7 +327,7 @@ def build_preset_sources(preset: RadarPreset) -> list[ExternalSource]:
 
 def format_presets_html() -> str:
     """Render all curated presets as safe Telegram HTML."""
-    lines: list[str] = ["<b>Radar Presets</b> — use <code>/preset &lt;name&gt;</code>:"]
+    lines: list[str] = ["<b>Radar Presets</b> \u2014 use <code>/preset &lt;name&gt;</code>:"]
     for preset in list_presets():
         built = build_preset_sources(preset)
         counts: list[str] = []
@@ -234,8 +342,8 @@ def format_presets_html() -> str:
         counts_str = ", ".join(counts) if counts else "none"
 
         flags: list[str] = [
-            f"score≥{preset.min_score}",
-            f"budget≥${preset.min_budget_usd:g}",
+            f"score\u2265{preset.min_score}",
+            f"budget\u2265${preset.min_budget_usd:g}",
         ]
         if preset.crypto_kzt_only:
             flags.append("crypto/KZT-only")
@@ -244,7 +352,7 @@ def format_presets_html() -> str:
 
         lines.append(
             "\n"
-            f"• <b>{html.escape(preset.title)}</b> (<code>{html.escape(preset.name)}</code>)\n"
+            f"\u2022 <b>{html.escape(preset.title)}</b> (<code>{html.escape(preset.name)}</code>)\n"
             f"  {html.escape(preset.description)}\n"
             f"  Sources ({len(built)}): {html.escape(counts_str)}\n"
             f"  Filters: {html.escape(' | '.join(flags))}"

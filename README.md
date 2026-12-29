@@ -1,6 +1,29 @@
-# tg-scout v3 — Мультиконтурный Радар Заказов (Zero Docs / Zero KYC / Zero Platform-Walls)
+# tg-scout v4 — US USD-to-Card & Zero-Docs Freelance Radar
 
-`tg-scout` v3 — автономный мультиконтурный радар для поиска, жесткой фильтрации и отклика на IT-заказы и крипто-баунти с **прямой оплатой в крипте (No-KYC)** или **тенге (KZT / Kaspi / Halyk / Freedom / Forte / Jusan / Bereke)** и **прямыми контактами заказчиков**.
+`tg-scout` v4 добавляет полноценный контур **🇺🇸 US USD → Card**: поиск удалённых контрактов и фриланс-заказов от клиентов из США с **прямой оплатой в долларах (USD фиат) на банковскую карту** (Paysend, Wise, Visa Direct, Remitly, Payoneer, SWIFT на USD/KZT карту Freedom / Halyk / Kaspi / Forte) — **без крипты**, **без W-2 / US-only / SSN / W-9** и **без скамов с фейковыми чеками**.
+
+### Быстрый старт (US USD → Card)
+```bash
+# Живой скан всех 18 US-источников с расчётом вывода на карту и HTML-отчётом
+python live_radar_scan.py --us-usd-card --limit 15 --export-us-html /tmp/us_orders.html
+# Или напрямую через пайплайн:
+python us_pipeline_runner.py --limit 15 --min-score 45 --export-html /tmp/us_orders.html
+```
+- **Пресеты США:** `us_usd_card_hunter`, `us_startup_contracts`, `us_high_ticket_dev`
+- **Жёсткие фильтры US-контура (`us_usd_policy.py`, `us_client_vetting.py`):**
+  - ⛔ **Zero Crypto**: вырезает USDC/USDT/TON/SOL/ETH/BTC/Superteam/airdrop/token-only баунти.
+  - ⛔ **Zero W-2 / US-only**: вырезает `US citizens only`, `US residents only`, `Remote (US only)`, `W-2`, `SSN`, `W-9`, `Green Card`, `Security Clearance`, `on-site/hybrid US`.
+  - ⛔ **Zero US Scams**: вырезает fake-check equipment scams, upfront fees, Telegram fake HR, wallet-drainer test repos, Upwork/LinkedIn account rental.
+- **Калькулятор вывода на карту КЗ (`usd_card_payout_calculator.py`):** сравнивает Paysend, Wise, Visa Direct, Remitly, Payoneer, Revolut, SWIFT с расчётом комиссий, чистого USD и KZT на карте.
+- **Часовые пояса КЗ↔США (`us_timezone_overlap.py`)** и **питчи на нативном американском английском (`us_outreach_composer.py`)** с предложением прямой оплаты USD на карту (50/50 milestones, без крипты и W-2).
+- **Команды Telegram-бота v4:** `/usmode [on|off]`, `/usscan`, `/uscalc <usd>`, `/uspayouts`, `/uspitch <lead_id>`.
+- **Web Dashboard v3 API:** `/api/us/leads`, `/api/us/payout-calc`, `/api/us/payouts`, `/api/us/pitch/<id>`, `/api/us/sources`.
+
+---
+
+## Предыдущий контур v3 (Zero Docs / Zero KYC / Crypto & KZT)
+
+`tg-scout` v3 также сохраняет контур поиска IT-заказов с **прямой оплатой в крипте (No-KYC)** или **тенге (KZT / Kaspi / Halyk / Freedom / Forte / Jusan / Bereke)** и **прямыми контактами заказчиков**.
 
 В версии **v3** полностью вырезаны биржи с паспортом/СБР/KYC-стенами (`FL.ru`, `Kwork`, `Freelancehunt`, `Upwork`, `Fiverr`, `HH.ru/kz`, `Deel`, `Solar Staff`, `EasyStaff`, `Консоль.Про`) и TG-каналы-зеркала со скрытыми кнопками на эти биржи (`it_zakazy`, `zablik_orders`, `workmasterit`, `theyseeku`, `job_developer`).
 

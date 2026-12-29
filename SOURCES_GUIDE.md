@@ -1,6 +1,7 @@
-# Руководство по источникам и фильтрам tg-scout v3 (Zero-KYC / Zero-Docs)
+# Руководство по источникам и фильтрам tg-scout v3/v4 (Zero-KYC / Zero-Docs / USD-to-Card)
 
 В версии **v3** радар полностью очищен от бирж и каналов-зеркал с паспортной верификацией, СБР, Сейфом и требованиями ИП/ТОО/самозанятости.
+В версии **v4** добавлена поддержка мультивалютных и фиатных US/Global источников с прямым выводом на карты и банковские счета без корпоративных шлюзов.
 
 ---
 
@@ -15,7 +16,34 @@
 
 ---
 
-## 2. 5 One-Click Пресетов (`source_presets.py`)
+## 2. v4: US USD-to-Card Verified Sources (Фиатные USD источники без W-2/Corporate Wall)
+
+В версии **v4** радар поддерживает верифицированные JSON/RSS API и фиды с фиатными USD вакансиями, ориентированными на contractor/freelance формат с прямым зачислением на карты, Payoneer, Wise или международные счета без прохождения жестких корпоративных HR-фильтров США (W-2, US SSN, строгий локальный onsite).
+
+**Список живых HTTP-200 US JSON/RSS источников:**
+1. **`hn_algolia`** (`hn.algolia.com`) — архив Hacker News "Who's Hiring" / "Seeking Freelancer" с фильтрацией по USD рейт-картам.
+2. **`remotive_api`** (`remotive.com/api/remote-jobs`) — проверенный JSON API удаленной работы с USD фиксом.
+3. **`jobicy_api`** (`jobicy.com/api/v2/remote-jobs`) — глобальный агрегатор удаленных заказов.
+4. **`remoteok_api`** (`remoteok.com/api`) — JSON-фид IT-вакансий с прямым контактом рекрутера.
+5. **`himalayas_api`** (`himalayas.app/jobs/api`) — современный API удаленной работы с поддержкой contractor условий.
+6. **`working_nomads`** (`workingnomads.com/jobs-api`) — API заказов для цифровых кочевников.
+7. **`weworkremotely`** (`weworkremotely.com/remote-jobs.rss`) — классический RSS-фид WWR.
+8. **`authentic_jobs`** (`authenticjobs.com/rss`) — фид цифровых вакансий и контрактов.
+9. **`nodesk`** (`nodesk.net/feed.rss`) — RSS-агрегатор remote-only проектов.
+10. **`jobspresso`** (`jobspresso.co/feed`) — фид tech-контрактов.
+11. **`real_work_from_anywhere`** (`realworkfromanywhere.com/feed`) — глобальные вакансии без привязки к офису.
+12. **`python_org`** (`python.org/jobs/feed/rss`) — официальный RSS вакансий Python Software Foundation.
+13. **`golang_projects`** (`golangprojects.com/index.xml`) — специализированный фид Go-разработки.
+14. **`four_day_week_api`** (`api.4dayweek.com/v1/remote-jobs`) — API компаний с гибким графиком и контрактной оплатой.
+15. **`github_usd_issues`** — автоматический сбор GitHub-issues с метками `usd`, `fiat`, `contractor`, `wise`, `payoneer`.
+
+**Как отсеиваются лишние посты в v4:**
+* **Crypto-only фильтрация:** Посты, требующие исключительно неликвидные токены или скам-монеты без возможности получения фиата/USDC, автоматически понижаются в скоринге.
+* **W-2 / US-only Strip:** Фильтры (`docs_and_kyc_shield.py`) жестко отсекают вакансии с требованиями `W-2`, `US citizen`, `Green Card`, `SSN required`, `must reside in US`, оставляя исключительно `1099`, `contractor`, `worldwide`, `remote global`, поддерживающие международный расчет на карты и счета.
+
+---
+
+## 3. 5 One-Click Пресетов (`source_presets.py`)
 
 Ни один пресет по умолчанию **не содержит** FL.ru, Kwork, Freelancehunt или KYC-зеркал:
 
@@ -27,16 +55,16 @@
 
 ---
 
-## 3. Защитные экраны (0-token Shield)
+## 4. Защитные экраны (0-token Shield)
 
-* **`docs_and_kyc_shield.py` (`STRICT_PLATFORM_WALL=1`):** 5-категорийный щит — блокирует KYC-биржи (`FL.ru`, `Kwork`, `Freelancehunt`, `Upwork`, `Fiverr`, `HH`, `Deel`, `Solar Staff`, `EasyStaff`, `Консоль.Про`, `СБР`, `Сейф`), юрлица/налоги (`ИП`, `ТОО`, `ООО`, `СЗ`, `НПД`, `Мой налог`, `УСН`, `ЕНПФ`, `ОСМС`, `ЭСФ`, `АВР`, `СНТ`, `БИН`), договоры/HR (`ГПХ`, `ТК РК/РФ`, `скан паспорта`, `удостоверение личности`, `проверка СБ`) и глобальный KYC/tax (`W-2`, `W-8BEN`, `1099`, `Stripe Connect KYC`).
+* **`docs_and_kyc_shield.py` (`STRICT_PLATFORM_WALL=1`):** 5-категорийный щит — блокирует KYC-биржи (`FL.ru`, `Kwork`, `Freelancehunt`, `Upwork`, `Fiverr`, `HH`, `Deel`, `Solar Staff`, `EasyStaff`, `Консоль.Про`, `СБР`, `Сейф`), юрлица/налоги (`ИП`, `ТОО`, `ООО`, `СЗ`, `НПД`, `Мой налог`, `УСН`, `ЕНПФ`, `ОСМС`, `ЭСФ`, `АВР`, `СНТ`, `БИН`), договоры/HR (`ГПХ`, `ТК РК/РФ`, `скан паспорта`, `удостоверение личности`, `проверка СБ`) и глобальный KYC/tax (`W-8BEN`, `1099-NEC`, `Stripe Connect KYC`).
 * **`direct_contact_verifier.py`:** проверяет наличие прямого контакта вне площадок-посредников.
 * **`non_dev_filter.py` & `order_heuristics.py`:** отсекают не-разработку и скрытые HR-вакансии.
 * **`scam_guard.py` & `payment_policy.detect_bounty_trap`:** блокируют крипто-сигналы, дрейнеры, аренду аккаунтов, $1 prompt-injection баунти.
 
 ---
 
-## 4. Исключённые / Заблокированные Источники (Purged)
+## 5. Исключённые / Заблокированные Источники (Purged)
 
 * **`fl.ru` (RSS cat 5 & 2):** удалён — требует паспорт/СБР и платный PRO для откликов (0% чистоты).
 * **`freelancehunt.com`:** удалён — верификация личности и Сейф (0% чистоты).
@@ -45,14 +73,14 @@
 
 ---
 
-## 5. Полезные CLI-команды
+## 6. Полезные CLI-команды
 
 ```bash
 # Аудит чистоты всех источников (проверка на скрытые KYC-ссылки)
-python kyc_platform_audit.py --sources superteam,tg_web,github,rss
+python kyc_platform_audit.py --sources superteam,tg_web,github,rss,remotive_api,jobicy_api
 
 # Живое сканирование + автономный HTML-отчёт
-python live_radar_scan.py --sources superteam,tg_web,github,rss --use-llm --export-html scan.html
+python live_radar_scan.py --sources superteam,tg_web,github,rss,remotive_api --use-llm --export-html scan.html
 
 # Сканирование прямых KZ/CIS заказов
 python live_radar_scan.py --preset kz_kzt_focus --use-llm
