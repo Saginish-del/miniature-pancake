@@ -77,7 +77,19 @@ DEFAULT_US_SOURCES: tuple[str, ...] = (
     "github_fiat",
 )
 
-ALL_US_SOURCES: tuple[str, ...] = (*DEFAULT_US_SOURCES, "reddit_direct")
+DEFAULT_US_GIG_SOURCES: tuple[str, ...] = (
+    "us_freelance_projects",
+    "us_opire_usd",
+    "hn_contract",
+    "github_fiat",
+)
+
+ALL_US_SOURCES: tuple[str, ...] = (
+    *DEFAULT_US_SOURCES,
+    "us_freelance_projects",
+    "us_opire_usd",
+    "reddit_direct",
+)
 
 _SOURCE_TYPE_MAP: dict[str, SourceType] = {
     "hn_contract": "rss",
@@ -88,6 +100,8 @@ _SOURCE_TYPE_MAP: dict[str, SourceType] = {
     "workingnomads": "rss",
     "rss_boards": "rss",
     "github_fiat": "github",
+    "us_opire_usd": "github",
+    "us_freelance_projects": "rss",
     "reddit_direct": "reddit",
 }
 
@@ -300,6 +314,22 @@ class USSourceAggregator:
                     "worldwide_only": worldwide_only,
                     "exclude_crypto": exclude_crypto,
                 },
+            )
+        elif src == "us_opire_usd":
+            from us_opire_fiat_fetcher import USOpireFiatFetcher
+
+            fetcher = USOpireFiatFetcher()
+            raw = await fetcher.fetch(
+                limit=limit_per_source,
+                exclude_crypto=exclude_crypto,
+            )
+        elif src == "us_freelance_projects":
+            from us_freelancer_projects_fetcher import USFreelancerProjectsFetcher
+
+            fetcher = USFreelancerProjectsFetcher()
+            raw = await fetcher.fetch(
+                limit=limit_per_source,
+                exclude_crypto=exclude_crypto,
             )
         else:
             raise ValueError(f"Unknown US source: {source_name!r}")

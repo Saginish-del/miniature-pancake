@@ -341,6 +341,7 @@ def evaluate_us_usd_card_order(
     min_fixed_usd: float = 150.0,
     usd_kzt_rate: float = 505.0,
     check_docs_shield: bool = True,
+    gigs_only: bool = False,
 ) -> USLeadScore:
     """Evaluate and score a US USD-to-Card remote freelance/contract order."""
     text = " ".join((text or "")[:8000].split())[:1400]
@@ -380,6 +381,26 @@ def evaluate_us_usd_card_order(
     # ------------------------------------------------------------------
     # Hard-block gates (strictly allowed=False, score=0)
     # ------------------------------------------------------------------
+    # 0. Full-time job killer when gigs_only=True
+    if gigs_only:
+        try:
+            from us_freelance_gig_filter import check_freelance_gig_only
+
+            gig_verdict = check_freelance_gig_only(
+                text,
+                title=title,
+                budget_hint=budget_hint,
+                source_key=source_key,
+                tags=tags,
+            )
+            if gig_verdict.is_fulltime_job or not gig_verdict.is_freelance_gig:
+                return _reject(
+                    f"us_fulltime_job_excluded: {gig_verdict.reason}",
+                    policy, rate, vetting, timezone, contact_profile, reasons,
+                )
+        except Exception:
+            pass
+
     # 1. Crypto-only payment
     if policy.crypto_rejected:
         reason = policy.reject_reason or "us_crypto_excluded: crypto_payment_detected"
@@ -403,10 +424,11 @@ def evaluate_us_usd_card_order(
         return _reject("us_unpaid_trap", policy, rate, vetting, timezone, contact_profile, reasons)
 
     # 5. KYC freelance platform wall (policy + optional docs_and_kyc_shield)
-    if not policy.allowed and policy.reject_reason.startswith("us_platform_wall:"):
+    is_us_gig_board = gigs_only and source_key in ("us_freelance_projects", "us_opire_usd")
+    if not is_us_gig_board and not policy.allowed and policy.reject_reason.startswith("us_platform_wall:"):
         return _reject(policy.reject_reason, policy, rate, vetting, timezone, contact_profile, reasons)
 
-    if check_docs_shield:
+    if check_docs_shield and not is_us_gig_board:
         shield_blocked, shield_reason = _check_docs_and_kyc_shield(
             text, title=title, url=url, source_key=source_key
         )
@@ -414,7 +436,7 @@ def evaluate_us_usd_card_order(
             return _reject(shield_reason, policy, rate, vetting, timezone, contact_profile, reasons)
 
     # 6. Any remaining policy rejection (e.g. non-USD CIS/RUB or missing explicit USD when required)
-    if not policy.allowed:
+    if not policy.allowed and not (is_us_gig_board and policy.reject_reason.startswith("us_platform_wall:")):
         reason = policy.reject_reason or "us_non_usd: policy_rejected"
         return _reject(reason, policy, rate, vetting, timezone, contact_profile, reasons)
 
@@ -422,6 +444,9 @@ def evaluate_us_usd_card_order(
     # Additive scoring (0..100)
     # ------------------------------------------------------------------
     score = 25
+    if gigs_only and is_us_gig_board and rate.has_usd_rate and not rate.is_lowball:
+        score += 22
+        reasons.append("us_one_off_gig_verified")
 
     # US client & eligibility signals
     if policy.is_us_client:

@@ -189,7 +189,7 @@ _USD_PREFIX_RATE_RE = re.compile(
 # Matches:
 #   75 USD/hr, 50-85 USD per hour, 90,000 - 130,000 USD
 _USD_SUFFIX_RATE_RE = re.compile(
-    rf"(?<![A-Za-z$])({_NUM})\s*{_SCALE}"
+    rf"(?<![A-Za-z0-9$])({_NUM})\s*{_SCALE}"
     rf"(?:{_SEP}({_NUM})\s*{_SCALE})?"
     rf"\s*USD(?![A-Za-z])"
     rf"{_UNIT_SUFFIX}",

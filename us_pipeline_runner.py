@@ -374,6 +374,7 @@ def _evaluate_item(
     min_budget_usd: float,
     require_explicit_usd: bool,
     usd_kzt_rate: float,
+    gigs_only: bool = False,
 ) -> Any:
     if _scoring_mod is not None and hasattr(_scoring_mod, "evaluate_us_usd_card_order"):
         fn = getattr(_scoring_mod, "evaluate_us_usd_card_order")
@@ -392,6 +393,7 @@ def _evaluate_item(
                 "min_fixed_usd": min_budget_usd,
                 "require_explicit_usd": require_explicit_usd,
                 "usd_kzt_rate": usd_kzt_rate,
+                "gigs_only": gigs_only,
             },
         )
     return _fallback_evaluate_item(
@@ -579,6 +581,7 @@ def filter_and_rank_us_items(
     limit: int = 25,
     usd_kzt_rate: float = 505.0,
     developer_name: str = "Alex",
+    gigs_only: bool = False,
 ) -> USScanReport:
     """Pure offline pipeline: dedupe, policy/score evaluate, compose outreach, and rank US orders."""
     started = time.monotonic()
@@ -606,6 +609,7 @@ def filter_and_rank_us_items(
             min_budget_usd=min_budget_usd,
             require_explicit_usd=require_explicit_usd,
             usd_kzt_rate=usd_kzt_rate,
+            gigs_only=gigs_only,
         )
 
         if not _is_evaluation_allowed(evaluation):
@@ -796,12 +800,21 @@ async def run_us_usd_card_scan(
     export_html_path: str | Path | None = None,
     export_json_path: str | Path | None = None,
     developer_name: str = "Alex",
+    gigs_only: bool = True,
 ) -> USScanReport:
     """Run full async fetch + policy/score filtering + outreach + optional digest export."""
     started = time.monotonic()
+    effective_sources = sources
+    if effective_sources is None and gigs_only:
+        try:
+            from us_source_aggregator import DEFAULT_US_GIG_SOURCES
+
+            effective_sources = DEFAULT_US_GIG_SOURCES
+        except Exception:
+            effective_sources = None
     aggregator = USSourceAggregator(github_token=github_token)
     agg_report = await aggregator.fetch_all(
-        sources=sources,
+        sources=effective_sources,
         limit_per_source=limit_per_source,
         max_age_hours=max_age_hours,
         worldwide_only=True,
@@ -816,6 +829,7 @@ async def run_us_usd_card_scan(
         limit=limit,
         usd_kzt_rate=usd_kzt_rate,
         developer_name=developer_name,
+        gigs_only=gigs_only,
     )
 
     report.sources_scanned = len(agg_report.results_by_source)
