@@ -68,6 +68,7 @@ DEFAULT_GITHUB_QUERIES: tuple[str, ...] = (
     'is:issue is:open ("bounty" OR "reward") (python OR golang OR android OR telegram)',
     'is:issue is:open ("usdt" OR "usdc" OR "btc" OR "crypto") bounty',
     'is:issue is:open ("ton" OR "telegram" OR "solana") ("bounty" OR "reward")',
+    'is:issue is:open ("opire.dev" OR "algora.io")',
 )
 DEFAULT_GITHUB_REPOS: tuple[str, ...] = (
     "ton-society/grants-and-bounties",

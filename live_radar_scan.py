@@ -90,10 +90,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Keep only orders with explicit Crypto or KZT/Kaspi/Halyk payment.",
     )
+    parser.add_argument(
+        "--preset",
+        default="",
+        help="Optional curated source preset (kz_kzt_focus, crypto_bounty_hunter, appsec_auditor, python_bot_sniper, full_radar).",
+    )
     parser.add_argument("--limit", type=int, default=25, help="Max orders to display (default: 25).")
     parser.add_argument("--json-out", default="", help="Optional path to write full JSON report.")
     parser.add_argument("--export-md", default="", help="Optional path to export leads as Markdown.")
     parser.add_argument("--export-csv", default="", help="Optional path to export leads as CSV.")
+    parser.add_argument("--digest-md", default="", help="Optional path to write grouped Markdown digest.")
+    parser.add_argument("--save-db", default="", help="Optional SQLite leads.db path to persist matched leads.")
     return parser.parse_args(argv)
 
 
@@ -171,8 +178,30 @@ def _enrich_lead_budget(lead: Lead, min_budget_usd: float) -> Lead:
     return lead
 
 
-def _lead_sort_key(lead: Lead) -> tuple[int, int, int]:
-    return (int(bool(lead.is_kzt_payment)), int(bool(lead.is_crypto_payment)), int(lead.relevance_score))
+def _dev_signal_rank(lead: Lead) -> int:
+    try:
+        from non_dev_filter import has_strong_dev_signal
+        from order_heuristics import classify_order_niche
+
+        combined = f"{lead.title or ''} {lead.text or ''}"
+        has_dev = has_strong_dev_signal(combined) or bool(lead.stack)
+        niche = classify_order_niche(combined, stack=lead.stack or ())
+        if niche != "general_dev" and has_dev:
+            return 2
+        if has_dev or niche != "general_dev":
+            return 1
+    except Exception:
+        pass
+    return 0
+
+
+def _lead_sort_key(lead: Lead) -> tuple[int, int, int, int]:
+    return (
+        int(bool(lead.is_kzt_payment)),
+        int(bool(lead.is_crypto_payment)),
+        _dev_signal_rank(lead),
+        int(lead.relevance_score),
+    )
 
 
 def _select_stratified_candidates(
@@ -181,8 +210,8 @@ def _select_stratified_candidates(
 ) -> list[tuple[ExternalItem, Lead]]:
     """Select up to llm_cap candidates via round-robin across source types to prevent source starvation.
 
-    Within each source_type bucket, candidates are prioritized by (KZT, Crypto, score).
-    Explicit KZT/Kaspi leads are guaranteed front-of-line slots first.
+    Within each source_type bucket, candidates are prioritized by (KZT, Crypto, dev_signal, score).
+    Explicit KZT/Kaspi dev candidates are guaranteed front-of-line slots first.
     """
     if len(candidates) <= llm_cap:
         return sorted(candidates, key=lambda pair: _lead_sort_key(pair[1]), reverse=True)
@@ -190,10 +219,10 @@ def _select_stratified_candidates(
     selected: list[tuple[ExternalItem, Lead]] = []
     seen_ids: set[int] = set()
 
-    # 1. Always guarantee Kazakhstan KZT/Kaspi candidates first (up to half the cap)
+    # 1. Always guarantee Kazakhstan KZT/Kaspi candidates first (up to a third of the cap)
     kzt_pairs = [p for p in candidates if p[1].is_kzt_payment]
-    kzt_pairs.sort(key=lambda pair: _lead_sort_key(pair[1]), reverse=True)
-    for pair in kzt_pairs[: max(1, llm_cap // 2)]:
+    kzt_pairs.sort(key=lambda pair: (_dev_signal_rank(pair[1]), int(pair[1].relevance_score)), reverse=True)
+    for pair in kzt_pairs[: max(1, llm_cap // 3)]:
         selected.append(pair)
         seen_ids.add(id(pair))
 
@@ -234,20 +263,43 @@ def _select_stratified_candidates(
 
 async def run_scan(args: argparse.Namespace) -> dict[str, Any]:
     load_dotenv_file()
-    requested = [s.strip().lower() for s in args.sources.split(",") if s.strip()]
-    invalid = [s for s in requested if s not in SUPPORTED_SOURCES]
-    if invalid:
-        raise ValueError(f"Unsupported sources: {', '.join(invalid)}. Allowed: {', '.join(SUPPORTED_SOURCES)}")
+    preset_name = str(getattr(args, "preset", "") or "").strip()
+    effective_min_score = int(args.min_score)
+    effective_min_budget = float(args.min_budget)
+    effective_crypto_kzt_only = bool(args.crypto_kzt_only)
 
-    config = BotConfig(
-        tg_api_id=0,
-        tg_api_hash="",
-        router_url=args.router_url,
-        filter_model=args.model,
-        min_budget_usd=args.min_budget,
-        github_token=os.getenv("GITHUB_TOKEN", "").strip(),
-    )
-    sources = build_sources(config, requested)
+    if preset_name:
+        from source_presets import build_preset_sources, get_preset
+
+        preset = get_preset(preset_name)
+        requested = list(preset.sources)
+        effective_min_budget = max(effective_min_budget, preset.min_budget_usd) if preset.min_budget_usd else effective_min_budget
+        effective_crypto_kzt_only = effective_crypto_kzt_only or preset.crypto_kzt_only
+        config = BotConfig(
+            tg_api_id=0,
+            tg_api_hash="",
+            router_url=args.router_url,
+            filter_model=args.model,
+            min_budget_usd=effective_min_budget,
+            github_token=os.getenv("GITHUB_TOKEN", "").strip(),
+        )
+        sources = build_preset_sources(preset)
+    else:
+        requested = [s.strip().lower() for s in args.sources.split(",") if s.strip()]
+        invalid = [s for s in requested if s not in SUPPORTED_SOURCES]
+        if invalid:
+            raise ValueError(f"Unsupported sources: {', '.join(invalid)}. Allowed: {', '.join(SUPPORTED_SOURCES)}")
+
+        config = BotConfig(
+            tg_api_id=0,
+            tg_api_hash="",
+            router_url=args.router_url,
+            filter_model=args.model,
+            min_budget_usd=effective_min_budget,
+            github_token=os.getenv("GITHUB_TOKEN", "").strip(),
+        )
+        sources = build_sources(config, requested)
+
     fetcher = ExternalRadarFetcher(config, max_concurrency=6)
     results = await fetcher.fetch_sources(sources)
 
@@ -340,8 +392,8 @@ async def run_scan(args: argparse.Namespace) -> dict[str, Any]:
 
     leads = [
         lead for lead in leads
-        if lead.relevance_score >= args.min_score
-        and (not args.crypto_kzt_only or lead.is_kzt_payment or lead.is_crypto_payment)
+        if lead.relevance_score >= effective_min_score
+        and (not effective_crypto_kzt_only or lead.is_kzt_payment or lead.is_crypto_payment)
     ]
     leads, fuzzy_deduped = deduplicate_leads(leads, threshold=0.72)
     deduped += fuzzy_deduped
@@ -355,16 +407,34 @@ async def run_scan(args: argparse.Namespace) -> dict[str, Any]:
         csv_path = Path(args.export_csv)
         csv_path.parent.mkdir(parents=True, exist_ok=True)
         write_leads_export(leads, csv_path, fmt="csv")
+    if getattr(args, "digest_md", ""):
+        from digest_builder import build_digest_markdown
+
+        digest_path = Path(args.digest_md)
+        digest_path.parent.mkdir(parents=True, exist_ok=True)
+        digest_path.write_text(build_digest_markdown(leads), encoding="utf-8")
+    saved_to_db = 0
+    if getattr(args, "save_db", ""):
+        from storage import LeadStorage
+
+        db_storage = LeadStorage(args.save_db)
+        try:
+            saved_leads = db_storage.save_leads(leads)
+            saved_to_db = len(saved_leads)
+        finally:
+            db_storage.close()
 
     lead_dicts: list[dict[str, Any]] = []
     for lead in leads[: max(0, args.limit)]:
         d = asdict(lead)
-        badge = format_budget_badge(_get_budget_insight(lead, args.min_budget))
+        badge = format_budget_badge(_get_budget_insight(lead, effective_min_budget))
         if badge:
             d["budget_badge"] = badge
         lead_dicts.append(d)
 
     return {
+        "preset": preset_name,
+        "saved_to_db": saved_to_db,
         "sources_requested": requested,
         "sources_total": len(sources),
         "fetched_total": len(all_items),

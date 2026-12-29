@@ -617,8 +617,27 @@ def prefilter_post(
     except Exception:
         pass
 
+    try:
+        from non_dev_filter import detect_non_dev_or_news
+
+        is_non_dev, non_dev_reason = detect_non_dev_or_news(text, title=title)
+        if is_non_dev:
+            return False, f"non_dev:{non_dev_reason}"
+    except Exception:
+        pass
+
+    try:
+        from scam_guard import assess_order_risk
+
+        risk = assess_order_risk(text, title=title)
+        if risk.should_block:
+            flag = risk.flags[0] if risk.flags else "high_risk"
+            return False, f"scam_guard:{flag}"
+    except Exception:
+        pass
+
     if re.search(
-        r"\b(?:compliance\s+engineer|program\s+manager|product\s+manager|account\s+executive|intern(?:ship)?)\b",
+        r"\b(?:compliance\s+engineer|program\s+manager|product\s+manager|account\s+executive|intern(?:ships?)?)\b",
         combined,
         re.IGNORECASE,
     ) and source_type not in (SOURCE_GITHUB,):

@@ -669,6 +669,12 @@ class ScoutBot:
         self.router.message.register(self._handle_search, Command("search"))
         self.router.message.register(self._handle_nodocs, Command("nodocs"))
         self.router.message.register(self._handle_export, Command("export"))
+        self.router.message.register(self._handle_pitch, Command("pitch"))
+        self.router.message.register(self._handle_watch, Command("watch"))
+        self.router.message.register(self._handle_watchlist, Command("watchlist"))
+        self.router.message.register(self._handle_unwatch, Command("unwatch"))
+        self.router.message.register(self._handle_analytics, Command("analytics"))
+        self.router.message.register(self._handle_presets, Command("presets"))
         self.router.message.register(self._handle_discover, Command("discover"))
         self.router.message.register(self._handle_channels, Command("channels"))
         self.router.message.register(self._handle_addchannel, Command("addchannel"))
@@ -729,6 +735,89 @@ class ScoutBot:
             ]
         )
         await message.answer(text, disable_web_page_preview=True)
+
+    def _get_watchlist_store(self) -> Any:
+        from watchlist_matcher import WatchlistStore
+
+        store = getattr(self, "_watchlist_store", None)
+        if store is None:
+            conn = getattr(self.storage, "_conn", None)
+            store = WatchlistStore(conn if conn is not None else ":memory:")
+            self._watchlist_store = store
+        return store
+
+    async def _handle_pitch(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        raw_arg = _extract_command_arg(message.text)
+        if not raw_arg or not raw_arg.split()[0].isdigit():
+            await message.answer("Использование: <code>/pitch &lt;lead_id&gt;</code>")
+            return
+        lead_id = int(raw_arg.split()[0])
+        lead = self.storage.get_lead(lead_id)
+        if lead is None:
+            await message.answer(f"ℹ️ Лид #{lead_id} не найден.")
+            return
+        from proposal_generator import format_proposal_pack_html, generate_proposal_pack
+
+        pack = generate_proposal_pack(lead)
+        await message.answer(format_proposal_pack_html(pack), disable_web_page_preview=True)
+
+    async def _handle_watch(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        expr = _extract_command_arg(message.text)
+        if not expr:
+            await message.answer(
+                "Использование: <code>/watch python+kaspi min:100 -wordpress</code> или <code>/watch appsec+usdc</code>"
+            )
+            return
+        from watchlist_matcher import parse_watch_expression
+
+        try:
+            rule = parse_watch_expression(expr)
+            saved = self._get_watchlist_store().add_rule(rule)
+        except Exception as exc:
+            await message.answer(f"⚠️ Не удалось добавить правило: {html.escape(str(exc))}")
+            return
+        await message.answer(f"✅ Правило мониторинга <b>{html.escape(saved.name)}</b> (#{saved.id}) добавлено.")
+
+    async def _handle_watchlist(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        from watchlist_matcher import format_watchlist_html
+
+        rules = self._get_watchlist_store().list_rules(active_only=False)
+        await message.answer(format_watchlist_html(rules), disable_web_page_preview=True)
+
+    async def _handle_unwatch(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        target = _extract_command_arg(message.text)
+        if not target:
+            await message.answer("Использование: <code>/unwatch &lt;id|имя&gt;</code>")
+            return
+        key: int | str = int(target) if target.isdigit() else target
+        removed = self._get_watchlist_store().remove_rule(key)
+        if removed:
+            await message.answer(f"🗑 Правило <code>{html.escape(target)}</code> удалено.")
+        else:
+            await message.answer(f"ℹ️ Правило <code>{html.escape(target)}</code> не найдено.")
+
+    async def _handle_analytics(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        from analytics_engine import compute_snapshot_from_storage, format_analytics_html
+
+        snapshot = compute_snapshot_from_storage(self.storage, limit=500)
+        await message.answer(format_analytics_html(snapshot), disable_web_page_preview=True)
+
+    async def _handle_presets(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        from source_presets import format_presets_html
+
+        await message.answer(format_presets_html(), disable_web_page_preview=True)
 
     async def _handle_nodocs(self, message: Message) -> None:
         if not self._is_admin_message(message):

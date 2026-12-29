@@ -11,5 +11,6 @@ https://weworkremotely.com/categories/remote-programming-jobs.rss
 https://remoteok.com/api?tag=dev
 https://remotive.com/api/remote-jobs?category=software-dev&limit=25
 
-# GitHub Issues
+# GitHub Issues & Search API
 https://api.github.com/repos/ton-society/grants-and-bounties/issues?state=open&per_page=25
+https://api.github.com/search/issues?q=is%3Aissue+is%3Aopen+%28%22opire.dev%22+OR+%22algora.io%22%29+usdc

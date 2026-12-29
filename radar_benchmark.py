@@ -27,12 +27,14 @@ from contracts import (
 )
 from dedup_engine import deduplicate_leads
 from llm_filter import prefilter_post
+from non_dev_filter import detect_non_dev_or_news
 from order_heuristics import analyze_order_heuristics
 from payment_policy import (
     detect_crypto_payment_extended,
     detect_kzt_payment_extended,
     detect_legal_docs_requirement,
 )
+from scam_guard import assess_order_risk
 
 DEFAULT_COUNT = 1000
 DEFAULT_LEADS_COUNT = 250
@@ -345,21 +347,21 @@ def _run_redos_check(
 
 
 def _print_throughput_table(results: Sequence[StageResult]) -> None:
-    header = f"{'stage':<30} {'items':>7} {'total_ms':>10} {'ms_per_item':>12} {'items_per_sec':>14}"
+    header = f"{'stage':<40} {'items':>7} {'total_ms':>10} {'ms_per_item':>12} {'items_per_sec':>14}"
     sep = "-" * len(header)
     print("=== Deterministic Pipeline Throughput ===")
     print(header)
     print(sep)
     for res in results:
         print(
-            f"{res.stage:<30} {res.items:>7d} {res.total_ms:>10.2f} "
+            f"{res.stage:<40} {res.items:>7d} {res.total_ms:>10.2f} "
             f"{res.ms_per_item:>12.4f} {res.items_per_sec:>14.1f}"
         )
     print(sep)
 
 
 def _print_redos_table(checks: Sequence[RedosCheckResult], limit_ms: float) -> None:
-    header = f"{'stage':<30} {'adv_cases':>9} {'total_ms':>10} {'max_ms/item':>12} {'status':>8}"
+    header = f"{'stage':<40} {'adv_cases':>9} {'total_ms':>10} {'max_ms/item':>12} {'status':>8}"
     sep = "-" * len(header)
     print(f"\n=== Anti-ReDoS Safety Check (limit: {limit_ms:.1f} ms/item) ===")
     print(header)
@@ -367,14 +369,14 @@ def _print_redos_table(checks: Sequence[RedosCheckResult], limit_ms: float) -> N
     for chk in checks:
         status = "PASS" if chk.passed else "FAIL"
         print(
-            f"{chk.stage:<30} {chk.adv_cases:>9d} {chk.total_ms:>10.2f} "
+            f"{chk.stage:<40} {chk.adv_cases:>9d} {chk.total_ms:>10.2f} "
             f"{chk.max_ms_per_item:>12.4f} {status:>8}"
         )
     print(sep)
 
 
 def run_benchmark(
-    *, 
+    *,
     count: int = DEFAULT_COUNT,
     leads_count: int = DEFAULT_LEADS_COUNT,
     redos_limit_ms: float = DEFAULT_REDOS_LIMIT_MS,
@@ -401,12 +403,20 @@ def run_benchmark(
     def _stage_prefilter(p: SamplePost) -> None:
         prefilter_post(p.text, source_type=p.source_type, title=p.title)
 
+    def _stage_non_dev(p: SamplePost) -> None:
+        detect_non_dev_or_news(p.text, title=p.title)
+
+    def _stage_scam_guard(p: SamplePost) -> None:
+        assess_order_risk(p.text, title=p.title, budget_usd=p.budget_usd)
+
     per_post_stages: list[tuple[str, Callable[[SamplePost], object]]] = [
         ("payment_policy (3 checks)", _stage_payment),
         ("order_heuristics", _stage_heuristics),
         ("budget_intelligence", _stage_budget),
         ("contact_extractor", _stage_contacts),
         ("llm_filter.prefilter_post", _stage_prefilter),
+        ("non_dev_filter.detect_non_dev_or_news", _stage_non_dev),
+        ("scam_guard.assess_order_risk", _stage_scam_guard),
     ]
 
     throughput_results: list[StageResult] = [
@@ -473,7 +483,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=int,
         default=DEFAULT_COUNT,
         help=f"Number of synthetic posts per per-post stage (default: {DEFAULT_COUNT}).",
-    )
+    ),
     parser.add_argument(
         "--leads",
         type=int,
