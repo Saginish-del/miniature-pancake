@@ -104,13 +104,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--us-usd-card",
         action="store_true",
-        help="US USD-to-Card mode: scan US remote/contract sources paid in real USD fiat to bank card; excludes crypto-only & W-2/US-resident-only.",
+        help="US USD-to-Card mode: scan direct-client AI-swarm US/global freelance orders paid in USD fiat to KZ card; excludes exchanges, PayPal-only, full-time jobs, crypto & W-2.",
+    )
+    parser.add_argument(
+        "--us-swarm-direct",
+        action="store_true",
+        help="Direct-client 20-agent AI-Swarm US USD-to-KZ-Card scan (15 Discourse boards + HN + GitHub; zero exchanges, zero PayPal-only, zero full-time jobs).",
     )
     parser.add_argument(
         "--export-us-html",
         type=str,
         default="",
-        help="Export US USD-to-Card HTML report when --us-usd-card is active.",
+        help="Export US USD-to-Card HTML report when --us-usd-card or --us-swarm-direct is active.",
     )
     parser.add_argument("--limit", type=int, default=25, help="Max orders to display (default: 25).")
     parser.add_argument("--json-out", default="", help="Optional path to write full JSON report.")
@@ -565,7 +570,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     from source_presets import is_us_usd_card_preset
 
-    if args.us_usd_card or is_us_usd_card_preset(args.preset or ""):
+    if args.us_swarm_direct or args.us_usd_card or is_us_usd_card_preset(args.preset or ""):
         from us_pipeline_runner import format_us_scan_cli_report, run_us_usd_card_scan
 
         export_html_path = args.export_us_html or args.export_html or None
@@ -578,6 +583,11 @@ def main(argv: list[str] | None = None) -> int:
                 min_budget_usd=min_budget_usd,
                 export_html_path=export_html_path,
                 export_json_path=export_json_path,
+                direct_swarm_mode=True,
+                gigs_only=True,
+                no_exchanges=True,
+                no_paypal_only=True,
+                swarm_niche_only=True,
             )
         )
         print(format_us_scan_cli_report(report))

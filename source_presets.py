@@ -269,6 +269,44 @@ RADAR_PRESETS: dict[str, RadarPreset] = {
         crypto_kzt_only=False,
         no_legal_docs_only=True,
     ),
+    "us_ai_swarm_direct": RadarPreset(
+        name="us_ai_swarm_direct",
+        title="US AI-Swarm Direct Clients (Zero Exchanges, Wise/Paysend to KZ Card)",
+        description=(
+            "Direct-client software/AI/n8n/SaaS/WebGL/plugin orders across 15 public "
+            "Discourse communities, HN SEEKING FREELANCER, and GitHub USD issues — "
+            "zero freelance exchanges, zero PayPal-only traps, zero full-time jobs, zero crypto."
+        ),
+        sources=(SOURCE_RSS, SOURCE_GITHUB),
+        tg_web_channels=(),
+        github_queries=(
+            'is:issue is:open ("$300" OR "$500" OR "$1000" OR "$2000") (ai OR agent OR n8n OR fastapi OR nextjs OR plugin) -crypto -USDC -USDT -solana',
+        ),
+        github_repos=(),
+        rss_feeds=(
+            _HN_FREELANCE_FEED,
+            "https://community.n8n.io/c/jobs/13.json",
+            "https://community.make.com/c/hire-a-pro/50.json",
+            "https://meta.discourse.org/c/marketplace/14.json",
+            "https://discourse.threejs.org/c/jobs/9.json",
+            "https://forum.babylonjs.com/c/service-offers-and-requests/10.json",
+            "https://discuss.frappe.io/c/job/63.json",
+            "https://community.weweb.io/c/jobs/22.json",
+            "https://community.shopify.com/c/job-listings/334.json",
+            "https://community.activepieces.com/c/marketplace/8.json",
+            "https://community.latenode.com/c/find-the-perfect-partner-to-support-your-business-needs/9.json",
+            "https://forum.playcanvas.com/c/jobs/12.json",
+            "https://discourse.roots.io/c/jobs/20.json",
+            "https://forum.juce.com/c/juce-jobs/14.json",
+            "https://forum.anvil.works/c/job-adverts/9.json",
+            "https://discourse.gohugo.io/c/services/39.json",
+        ),
+        superteam_targets=(),
+        min_score=50,
+        min_budget_usd=150.0,
+        crypto_kzt_only=False,
+        no_legal_docs_only=True,
+    ),
 }
 
 
@@ -293,6 +331,7 @@ def is_us_usd_card_preset(name: str) -> bool:
         "us_usd_card_hunter",
         "us_startup_contracts",
         "us_high_ticket_dev",
+        "us_ai_swarm_direct",
     }
 
 

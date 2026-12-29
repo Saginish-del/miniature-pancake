@@ -117,3 +117,84 @@ async def handle_usscan_command(args: str, *, limit: int = 8) -> str:
         return us_digest_builder.render_us_digest_telegram_html(scan_results)
     except Exception as e:
         return f"Scan error: {html.escape(str(e))}"
+
+
+async def handle_swarmscan_command(args: str = "", *, limit: int = 8) -> str:
+    """Run direct-client 20-agent AI-Swarm US USD-to-KZ-Card scan (zero exchanges, zero PayPal-only)."""
+    if not us_pipeline_runner:
+        return "Error: Pipeline module not configured."
+    try:
+        parts = (args or "").split()
+        if parts and parts[0].isdigit():
+            limit = max(1, min(20, int(parts[0])))
+        report = await us_pipeline_runner.run_us_usd_card_scan(
+            limit=limit,
+            direct_swarm_mode=True,
+            gigs_only=True,
+            no_exchanges=True,
+            no_paypal_only=True,
+            swarm_niche_only=True,
+        )
+        if not report.matched:
+            return (
+                "🤖 <b>AI-Swarm Direct Scan (0 бирж, 0 PayPal-only)</b>\n"
+                f"Просканировано источников: {report.sources_scanned} | "
+                f"Проверено постов: {report.total_fetched}\n"
+                "Подходящих прямых заказов сейчас не найдено."
+            )
+        lines = [
+            "🤖 <b>AI-Swarm Direct Scan (0 бирж • Wise/Paysend → карта KZ)</b>",
+            f"Источников: {report.sources_scanned} | Проверено: {report.total_fetched} | Топ: {len(report.matched)}",
+        ]
+        for idx, m in enumerate(report.matched[:limit], start=1):
+            badge = html.escape(getattr(m.swarm_fit, "badge", "") or "⚡ SWARM")
+            title = html.escape((m.item.title or "Untitled")[:90])
+            src = html.escape(m.lead.source_key or "")
+            budget = html.escape(m.lead.budget or "USD")
+            url = html.escape(m.item.url or "")
+            bp_line = ""
+            if m.blueprint is not None:
+                bp_line = (
+                    f"\n   ⚡ {m.blueprint.total_agents} агентов (~{m.blueprint.estimated_delivery_hours}ч) | "
+                    f"${m.blueprint.recommended_quote_usd:,.0f} via {html.escape(m.blueprint.recommended_rail)} "
+                    f"(на карту ~${m.blueprint.net_usd_on_card:,.0f} / {m.blueprint.net_kzt_on_card:,.0f} ₸)"
+                )
+            lines.append(
+                f"\n<b>{idx}. [{m.lead.relevance_score}] {title}</b>\n"
+                f"   {badge} | <code>{src}</code> | {budget}"
+                f"{bp_line}\n"
+                f"   🔗 {url}"
+            )
+        return "\n".join(lines)
+    except Exception as e:
+        return f"Swarm scan error: {html.escape(str(e))}"
+
+
+def handle_blueprint_command(lead_or_dict: Any, *, usd_kzt_rate: float = 505.0) -> str:
+    """Build a 20-agent AI-Swarm execution blueprint and direct Wise/Paysend pitch for a lead."""
+    try:
+        from ai_swarm_execution_blueprint import build_ai_swarm_blueprint, format_blueprint_markdown
+
+        if isinstance(lead_or_dict, dict):
+            data = lead_or_dict
+        elif hasattr(lead_or_dict, "__dict__"):
+            data = vars(lead_or_dict)
+        else:
+            data = {
+                "title": getattr(lead_or_dict, "title", ""),
+                "text": getattr(lead_or_dict, "text", ""),
+                "budget_usd": getattr(lead_or_dict, "budget_usd", None),
+                "author": getattr(lead_or_dict, "author", ""),
+                "msg_link": getattr(lead_or_dict, "msg_link", ""),
+            }
+        bp = build_ai_swarm_blueprint(
+            title=str(data.get("title") or "Direct client project"),
+            text=str(data.get("text") or data.get("description") or ""),
+            budget_usd=data.get("budget_usd"),
+            client_name=str(data.get("author") or data.get("company") or ""),
+            source_url=str(data.get("msg_link") or data.get("url") or ""),
+            usd_kzt_rate=usd_kzt_rate,
+        )
+        return html.escape(format_blueprint_markdown(bp))
+    except Exception as e:
+        return f"Blueprint error: {html.escape(str(e))}"

@@ -1,7 +1,12 @@
-# Руководство по источникам и фильтрам tg-scout v3/v4 (Zero-KYC / Zero-Docs / USD-to-Card)
+# Руководство по источникам и фильтрам tg-scout v5 (Direct AI-Swarm • 0 бирж • USD → карта KZ)
 
-В версии **v3** радар полностью очищен от бирж и каналов-зеркал с паспортной верификацией, СБР, Сейфом и требованиями ИП/ТОО/самозанятости.
-В версии **v4** добавлена поддержка мультивалютных и фиатных US/Global источников с прямым выводом на карты и банковские счета без корпоративных шлюзов.
+В версии **v5** добавлен основной режим **Direct AI-Swarm** (`--us-swarm-direct`, пресет `us_ai_swarm_direct`, `DEFAULT_US_DIRECT_SWARM_SOURCES`):
+- **15 прямых Discourse-сообществ (`us_direct_sources_catalog.json` / `us_discourse_orders_fetcher.py`)**: `n8n_jobs`, `make_hire`, `discourse_marketplace`, `threejs_jobs`, `babylon_services`, `frappe_jobs`, `weweb_jobs`, `shopify_jobs`, `activepieces_mkt`, `latenode_hire`, `playcanvas_jobs`, `roots_jobs`, `juce_jobs`, `anvil_jobs`, `hugo_services` + `hn_contract` (`SEEKING FREELANCER`) + `github_fiat`.
+- **0 фриланс-бирж по умолчанию** (`us_kz_card_payout_guard.py` блокирует Upwork, Fiverr, Freelancer.com, Toptal, FL.ru, Kwork, Contra и др.).
+- **0 PayPal-only / US-domestic / Stripe-Connect-only / DataAnnotation** — только прямые клиенты с выводом USD на карту КЗ через Wise / Paysend / Remitly / Visa Direct / Payoneer / SWIFT.
+- **0 вакансий в штат** (`us_freelance_gig_filter.py`) и **0 не-роевых задач** (`ai_swarm_niche_scorer.py`).
+
+В версии **v3/v4** также сохранены контуры Zero-KYC/Crypto/KZT и расширенный список US RSS/API досок (opt-in через `--sources`).
 
 ---
 

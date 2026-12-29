@@ -38,6 +38,7 @@ EXPECTED_PRESET_NAMES = (
     "us_usd_card_hunter",
     "us_startup_contracts",
     "us_high_ticket_dev",
+    "us_ai_swarm_direct",
 )
 
 

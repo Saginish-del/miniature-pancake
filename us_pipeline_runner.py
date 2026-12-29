@@ -139,12 +139,14 @@ __all__ = [
 
 @dataclass(slots=True)
 class USMatchedOrder:
-    """A qualified US USD-to-Card order with normalized Lead, score, outreach, and raw item."""
+    """A qualified US USD-to-Card order with normalized Lead, score, outreach, raw item, swarm fit, and blueprint."""
 
     lead: Lead
     evaluation: Any
     outreach: Any
     item: ExternalItem
+    swarm_fit: Any = None
+    blueprint: Any = None
 
 
 @dataclass(slots=True)
@@ -375,6 +377,9 @@ def _evaluate_item(
     require_explicit_usd: bool,
     usd_kzt_rate: float,
     gigs_only: bool = False,
+    no_exchanges: bool = False,
+    no_paypal_only: bool = False,
+    swarm_niche_only: bool = False,
 ) -> Any:
     if _scoring_mod is not None and hasattr(_scoring_mod, "evaluate_us_usd_card_order"):
         fn = getattr(_scoring_mod, "evaluate_us_usd_card_order")
@@ -394,6 +399,9 @@ def _evaluate_item(
                 "require_explicit_usd": require_explicit_usd,
                 "usd_kzt_rate": usd_kzt_rate,
                 "gigs_only": gigs_only,
+                "no_exchanges": no_exchanges,
+                "no_paypal_only": no_paypal_only,
+                "swarm_niche_only": swarm_niche_only,
             },
         )
     return _fallback_evaluate_item(
@@ -572,6 +580,52 @@ def _new_bucket_stats() -> dict[str, int]:
     }
 
 
+def _build_blueprint_safe(
+    item: ExternalItem,
+    evaluation: Any,
+    *,
+    usd_kzt_rate: float,
+) -> tuple[Any, Any]:
+    swarm_fit = getattr(evaluation, "swarm_fit", None)
+    if swarm_fit is None:
+        try:
+            from ai_swarm_niche_scorer import evaluate_ai_swarm_fit
+
+            swarm_fit = evaluate_ai_swarm_fit(
+                item.text or item.body or "",
+                title=item.title,
+                tags=item.tags,
+                budget_usd=_extract_budget_usd(evaluation, item),
+                source_key=item.source_key,
+                check_gig_filter=False,
+            )
+        except Exception:
+            swarm_fit = None
+    blueprint = None
+    try:
+        from ai_swarm_execution_blueprint import build_ai_swarm_blueprint
+
+        niche = getattr(swarm_fit, "primary_niche", "") if swarm_fit is not None else ""
+        if niche == "non_swarm":
+            niche = ""
+        agents = getattr(swarm_fit, "recommended_agents", None) if swarm_fit is not None else None
+        if not agents:
+            agents = None
+        blueprint = build_ai_swarm_blueprint(
+            item.title or "Direct software project",
+            item.text or item.body or "",
+            niche=niche,
+            budget_usd=_extract_budget_usd(evaluation, item),
+            recommended_agents=agents,
+            client_name=item.author or "",
+            source_url=item.url or "",
+            usd_kzt_rate=usd_kzt_rate,
+        )
+    except Exception:
+        blueprint = None
+    return swarm_fit, blueprint
+
+
 def filter_and_rank_us_items(
     items: Sequence[ExternalItem],
     *,
@@ -582,6 +636,9 @@ def filter_and_rank_us_items(
     usd_kzt_rate: float = 505.0,
     developer_name: str = "Alex",
     gigs_only: bool = False,
+    no_exchanges: bool = False,
+    no_paypal_only: bool = False,
+    swarm_niche_only: bool = False,
 ) -> USScanReport:
     """Pure offline pipeline: dedupe, policy/score evaluate, compose outreach, and rank US orders."""
     started = time.monotonic()
@@ -610,6 +667,9 @@ def filter_and_rank_us_items(
             require_explicit_usd=require_explicit_usd,
             usd_kzt_rate=usd_kzt_rate,
             gigs_only=gigs_only,
+            no_exchanges=no_exchanges,
+            no_paypal_only=no_paypal_only,
+            swarm_niche_only=swarm_niche_only,
         )
 
         if not _is_evaluation_allowed(evaluation):
@@ -657,6 +717,7 @@ def filter_and_rank_us_items(
 
         outreach = _compose_outreach(item, evaluation, developer_name=developer_name)
         lead = _build_lead(item, evaluation, outreach)
+        swarm_fit, blueprint = _build_blueprint_safe(item, evaluation, usd_kzt_rate=usd_kzt_rate)
         src_stats["matched"] += 1
         matched.append(
             USMatchedOrder(
@@ -664,12 +725,15 @@ def filter_and_rank_us_items(
                 evaluation=evaluation,
                 outreach=outreach,
                 item=item,
+                swarm_fit=swarm_fit,
+                blueprint=blueprint,
             )
         )
 
     matched.sort(
         key=lambda m: (
             _extract_score(m.evaluation),
+            getattr(m.swarm_fit, "swarm_score", 0) if m.swarm_fit is not None else 0,
             m.lead.budget_usd if m.lead.budget_usd is not None else -1.0,
         ),
         reverse=True,
@@ -733,11 +797,13 @@ def _export_html(report: USScanReport, path: Path) -> None:
         net_str = f"${net_usd:,.2f}" if net_usd is not None else "n/a"
         rail = _extract_rail(m.evaluation, m.outreach)
         tz_badge = _extract_kz_badge(m.evaluation)
+        swarm_badge = getattr(m.swarm_fit, "badge", "") if m.swarm_fit is not None else ""
         rows_html.append(
             "<tr>"
             f"<td>{idx}</td>"
             f"<td>{_extract_score(m.evaluation)}</td>"
-            f"<td><a href='{html_escape(m.item.url)}'>{html_escape(m.item.title)}</a></td>"
+            f"<td><a href='{html_escape(m.item.url)}'>{html_escape(m.item.title)}</a>"
+            f"{(' <small>' + html_escape(swarm_badge) + '</small>') if swarm_badge else ''}</td>"
             f"<td>{html_escape(m.lead.source_key)}</td>"
             f"<td>{html_escape(m.lead.budget)} (net {html_escape(net_str)})</td>"
             f"<td>{html_escape(rail)}</td>"
@@ -790,7 +856,7 @@ async def run_us_usd_card_scan(
     *,
     sources: Sequence[str] | None = None,
     limit_per_source: int = 30,
-    max_age_hours: int = 336,
+    max_age_hours: int = 720,
     min_score: int = 45,
     min_budget_usd: float = 150.0,
     require_explicit_usd: bool = False,
@@ -801,17 +867,34 @@ async def run_us_usd_card_scan(
     export_json_path: str | Path | None = None,
     developer_name: str = "Alex",
     gigs_only: bool = True,
+    direct_swarm_mode: bool = True,
+    no_exchanges: bool | None = None,
+    no_paypal_only: bool | None = None,
+    swarm_niche_only: bool | None = None,
 ) -> USScanReport:
-    """Run full async fetch + policy/score filtering + outreach + optional digest export."""
+    """Run full async fetch + policy/score filtering + outreach + 20-agent blueprint + optional digest export."""
     started = time.monotonic()
-    effective_sources = sources
-    if effective_sources is None and gigs_only:
-        try:
-            from us_source_aggregator import DEFAULT_US_GIG_SOURCES
+    effective_no_exchanges = direct_swarm_mode if no_exchanges is None else no_exchanges
+    effective_no_paypal_only = direct_swarm_mode if no_paypal_only is None else no_paypal_only
+    effective_swarm_only = direct_swarm_mode if swarm_niche_only is None else swarm_niche_only
 
-            effective_sources = DEFAULT_US_GIG_SOURCES
-        except Exception:
-            effective_sources = None
+    effective_sources = sources
+    if effective_sources is None:
+        if direct_swarm_mode:
+            try:
+                from us_source_aggregator import DEFAULT_US_DIRECT_SWARM_SOURCES
+
+                effective_sources = DEFAULT_US_DIRECT_SWARM_SOURCES
+            except Exception:
+                effective_sources = None
+        elif gigs_only:
+            try:
+                from us_source_aggregator import DEFAULT_US_GIG_SOURCES
+
+                effective_sources = DEFAULT_US_GIG_SOURCES
+            except Exception:
+                effective_sources = None
+
     aggregator = USSourceAggregator(github_token=github_token)
     agg_report = await aggregator.fetch_all(
         sources=effective_sources,
@@ -830,6 +913,9 @@ async def run_us_usd_card_scan(
         usd_kzt_rate=usd_kzt_rate,
         developer_name=developer_name,
         gigs_only=gigs_only,
+        no_exchanges=effective_no_exchanges,
+        no_paypal_only=effective_no_paypal_only,
+        swarm_niche_only=effective_swarm_only,
     )
 
     report.sources_scanned = len(agg_report.results_by_source)
@@ -884,10 +970,18 @@ def format_us_scan_cli_report(report: USScanReport) -> str:
             rail = _extract_rail(m.evaluation, m.outreach)
             tz_badge = _extract_kz_badge(m.evaluation)
             tz_part = f" | {tz_badge}" if tz_badge else ""
-            lines.append(f"{idx}. [{score}] {m.item.title} ({m.lead.source_key})")
+            swarm_badge = getattr(m.swarm_fit, "badge", "") if m.swarm_fit is not None else ""
+            swarm_part = f" | {swarm_badge}" if swarm_badge else ""
+            lines.append(f"{idx}. [{score}] {m.item.title} ({m.lead.source_key}){swarm_part}")
             lines.append(
                 f"   Budget: {m.lead.budget}{net_part} | Rail: {rail}{tz_part}"
             )
+            if m.blueprint is not None:
+                lines.append(
+                    f"   Swarm: {m.blueprint.total_agents} agents (~{m.blueprint.estimated_delivery_hours}h) | "
+                    f"Quote: ${m.blueprint.recommended_quote_usd:,.0f} via {m.blueprint.recommended_rail} "
+                    f"(net ${m.blueprint.net_usd_on_card:,.0f} / {m.blueprint.net_kzt_on_card:,.0f} KZT)"
+                )
             lines.append(f"   Contact: {m.lead.contact}")
             if m.item.url:
                 lines.append(f"   Link: {m.item.url}")
@@ -903,21 +997,20 @@ def format_us_scan_cli_report(report: USScanReport) -> str:
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run the US USD-to-Card remote freelance radar scan pipeline."
+        description="Run the US USD-to-Card Direct AI-Swarm freelance radar scan pipeline."
     )
     parser.add_argument(
         "--sources",
         default="",
-        help=(
-            "Comma-separated US sources to scan "
-            f"(default: {','.join(DEFAULT_US_SOURCES)})."
-        ),
+        help="Comma-separated US sources to scan (default: direct-client AI-swarm sources).",
     )
     parser.add_argument("--limit-per-source", type=int, default=30)
-    parser.add_argument("--max-age-hours", type=int, default=336)
+    parser.add_argument("--max-age-hours", type=int, default=720)
     parser.add_argument("--min-score", type=int, default=45)
     parser.add_argument("--min-budget-usd", type=float, default=150.0)
     parser.add_argument("--require-explicit-usd", action="store_true")
+    parser.add_argument("--allow-exchanges", action="store_true", help="Opt-in to allow freelance exchanges.")
+    parser.add_argument("--include-jobs", action="store_true", help="Opt-in to include full-time employment jobs.")
     parser.add_argument("--limit", type=int, default=25)
     parser.add_argument("--usd-kzt-rate", type=float, default=505.0)
     parser.add_argument("--github-token", default="")
@@ -947,6 +1040,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             export_html_path=args.export_html,
             export_json_path=args.export_json,
             developer_name=args.developer_name,
+            gigs_only=not args.include_jobs,
+            direct_swarm_mode=not args.allow_exchanges and not args.include_jobs,
+            no_exchanges=not args.allow_exchanges,
         )
     )
     print(format_us_scan_cli_report(report))

@@ -1,23 +1,29 @@
-# tg-scout v4 — US USD-to-Card & Zero-Docs Freelance Radar
+# tg-scout v5 — Direct-Client 20-Agent AI-Swarm Radar (USD → карта KZ, 0 бирж)
 
-`tg-scout` v4 добавляет полноценный контур **🇺🇸 US USD → Card**: поиск удалённых контрактов и фриланс-заказов от клиентов из США с **прямой оплатой в долларах (USD фиат) на банковскую карту** (Paysend, Wise, Visa Direct, Remitly, Payoneer, SWIFT на USD/KZT карту Freedom / Halyk / Kaspi / Forte) — **без крипты**, **без W-2 / US-only / SSN / W-9** и **без скамов с фейковыми чеками**.
+`tg-scout` v5 сфокусирован на **прямых заказах от фаундеров и агентств (0 фриланс-бирж, 0 PayPal-only, 0 вакансий в штат, 0 крипты)** в нишах, где 1 оркестратор + до 20 параллельных кодинг-агентов с изолированным контекстом (`tools/swarm/swarm.py`) выполняют заказы в **10–20× быстрее** одиночки:
+- 🤖 **AI-агенты & автоматизация** (`n8n`, `Make.com`, Voice AI / Vapi / Retell, RAG, Playwright + Docker микросервисы)
+- 🚀 **Full-Stack SaaS MVP и дашборды** (`Next.js`, `React`, `TypeScript`, `FastAPI`, `Supabase`, `WeWeb/Xano`, `Frappe/ERPNext`)
+- 🔌 **Плагины, расширения и API-интеграции** (`Discourse`, `Shopify`, Chrome Extensions, webhooks, CRM/ERP sync)
+- 🧊 **3D / WebGL веб-приложения и конфигураторы** (`Three.js`, `Babylon.js`, `PlayCanvas`)
+- 🛠 **Парсеры/ETL, рефакторинг/QA и CLI/MCP/JUCE**
 
-### Быстрый старт (US USD → Card)
+### Быстрый старт (v5 Direct AI-Swarm → карта KZ)
 ```bash
-# Живой скан всех 18 US-источников с расчётом вывода на карту и HTML-отчётом
-python live_radar_scan.py --us-usd-card --limit 15 --export-us-html /tmp/us_orders.html
-# Или напрямую через пайплайн:
-python us_pipeline_runner.py --limit 15 --min-score 45 --export-html /tmp/us_orders.html
+# Живой скан 15 прямых Discourse-досок + HN SEEKING FREELANCER + GitHub USD (0 бирж, 0 PayPal-only)
+python live_radar_scan.py --us-swarm-direct --limit 15 --export-us-html /tmp/us_swarm_orders.html
+# Или напрямую через пайплайн (по умолчанию включён direct_swarm_mode=True):
+python us_pipeline_runner.py --limit 15 --min-score 45 --export-html /tmp/us_swarm_orders.html
 ```
-- **Пресеты США:** `us_usd_card_hunter`, `us_startup_contracts`, `us_high_ticket_dev`
-- **Жёсткие фильтры US-контура (`us_usd_policy.py`, `us_client_vetting.py`):**
-  - ⛔ **Zero Crypto**: вырезает USDC/USDT/TON/SOL/ETH/BTC/Superteam/airdrop/token-only баунти.
-  - ⛔ **Zero W-2 / US-only**: вырезает `US citizens only`, `US residents only`, `Remote (US only)`, `W-2`, `SSN`, `W-9`, `Green Card`, `Security Clearance`, `on-site/hybrid US`.
-  - ⛔ **Zero US Scams**: вырезает fake-check equipment scams, upfront fees, Telegram fake HR, wallet-drainer test repos, Upwork/LinkedIn account rental.
-- **Калькулятор вывода на карту КЗ (`usd_card_payout_calculator.py`):** сравнивает Paysend, Wise, Visa Direct, Remitly, Payoneer, Revolut, SWIFT с расчётом комиссий, чистого USD и KZT на карте.
-- **Часовые пояса КЗ↔США (`us_timezone_overlap.py`)** и **питчи на нативном американском английском (`us_outreach_composer.py`)** с предложением прямой оплаты USD на карту (50/50 milestones, без крипты и W-2).
-- **Команды Telegram-бота v4:** `/usmode [on|off]`, `/usscan`, `/uscalc <usd>`, `/uspayouts`, `/uspitch <lead_id>`.
-- **Web Dashboard v3 API:** `/api/us/leads`, `/api/us/payout-calc`, `/api/us/payouts`, `/api/us/pitch/<id>`, `/api/us/sources`.
+
+### Ключевые модули v5
+- **`us_discourse_orders_fetcher.py` + `us_direct_sources_catalog.json`**: 15 верифицированных публичных Discourse-сообществ (`n8n`, `Make.com`, `Meta Discourse`, `Three.js`, `Babylon.js`, `WeWeb`, `Frappe`, `Shopify`, `Activepieces`, `Latenode`, `PlayCanvas`, `Roots`, `JUCE`, `Anvil`, `Hugo`) с авто-подгрузкой OP-постов и жёсткой очисткой от саморекламы (`[For Hire]`, `Platinum Partner`, `Free diagnosis`).
+- **`us_kz_card_payout_guard.py`**: жёсткий щит выплат на карту КЗ — блокирует все 14 фриланс-бирж (`Upwork`, `Fiverr`, `Freelancer.com`, `Toptal`, `FL.ru`, `Kwork`, `Contra` и др.), `PayPal only` (включая `DataAnnotation` / `Outlier`), `Venmo/Zelle/CashApp/US ACH only` и `Stripe Connect only`; пропускает мульти-рельсы (`PayPal or Wise`) и прямых клиентов (рекомендует `Paysend` до \$400, `Wise` \$400–\$3,000, `SWIFT Wire` от \$3,000).
+- **`ai_swarm_niche_scorer.py`**: оценивает каждый заказ под рой из 4–20 параллельных агентов (`S_SWARM_KILLER` / `A_STRONG_FIT`), жёстко режет не-роевые задачи (логотипы, 2D-анимация, монтаж видео, озвучка, холодные звонки, поддержка, копирайтинг) и фулл-тайм вакансии (`us_freelance_gig_filter.py`).
+- **`ai_swarm_execution_blueprint.py`**: генерирует 3-волновой план на 4–20 агентов (готовый JSON для `swarm.py`), расчёт чистых USD/KZT на карту КЗ и готовый питч/DM клиенту на нативном английском без бирж и PayPal.
+- **Пресет:** `us_ai_swarm_direct` (а также `us_usd_card_hunter`, `us_startup_contracts`, `us_high_ticket_dev`).
+- **Команды Telegram-бота v5:** `/swarmscan [limit]`, `/blueprint <lead_id>`, `/usmode [on|off]`, `/usscan`, `/uscalc <usd>`, `/uspayouts`, `/uspitch <lead_id>`.
+- **Web Dashboard API:** `GET /api/us/swarm-leads`, `GET /api/us/blueprint/<lead_id>`, `GET /api/us/leads`, `GET /api/us/payout-calc`, `GET /api/us/payouts`, `GET /api/us/pitch/<id>`, `GET /api/us/sources`.
+- **18-стадийный anti-ReDoS бенчмарк:** `python radar_benchmark.py --count 1000` (все 18 стадий < 50 мс).
 
 ---
 

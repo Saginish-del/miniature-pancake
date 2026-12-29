@@ -179,24 +179,134 @@ class USDashboardHandler:
             return 200, {
                 "sources": [
                     {
-                        "key": "upwork_us",
-                        "name": "Upwork US Direct / Enterprise",
-                        "type": "rss",
+                        "key": "discourse_direct",
+                        "name": "Direct-Client Discourse Communities (15 boards: n8n, Make, Discourse, Three.js, WeWeb, Frappe, Shopify...)",
+                        "type": "discourse_json",
+                        "zero_exchange": True,
                     },
-                    {"key": "toptal", "name": "Toptal US Network", "type": "api"},
                     {
-                        "key": "github_bounties",
-                        "name": "US Startup GitHub Bounties",
-                        "type": "github",
+                        "key": "hn_contract",
+                        "name": "Hacker News SEEKING FREELANCER (Direct Founders)",
+                        "type": "api",
+                        "zero_exchange": True,
                     },
-                    (
-                        {"key": "ycombinator", "name": "YC Work at a Startup", "type": "rss"}
-                    ),
+                    {
+                        "key": "github_fiat",
+                        "name": "GitHub Open Paid USD Issues (Direct Maintainers)",
+                        "type": "github",
+                        "zero_exchange": True,
+                    },
                 ],
                 "rails": list(
                     usd_card_payout_calculator._RAIL_SPECS.keys()
                 ),
             }
+
+        # 4b. GET /api/us/swarm-leads
+        if path == "/api/us/swarm-leads":
+            try:
+                from ai_swarm_niche_scorer import evaluate_ai_swarm_fit, swarm_fit_to_dict
+                from us_kz_card_payout_guard import inspect_kz_card_payout, verdict_to_dict
+
+                raw_leads = []
+                if hasattr(self.lead_storage, "list_leads"):
+                    raw_leads = self.lead_storage.list_leads()
+                elif hasattr(self.lead_storage, "get_all_leads"):
+                    raw_leads = self.lead_storage.get_all_leads()
+                elif hasattr(self.lead_storage, "leads"):
+                    raw_leads = self.lead_storage.leads
+
+                swarm_leads = []
+                for lead in raw_leads:
+                    if dataclasses.is_dataclass(lead):
+                        ld = dataclasses.asdict(lead)
+                    elif hasattr(lead, "__dict__"):
+                        ld = dict(lead.__dict__)
+                    elif isinstance(lead, dict):
+                        ld = dict(lead)
+                    else:
+                        continue
+                    title = str(ld.get("title") or ld.get("project_title") or "")
+                    text = str(ld.get("text") or ld.get("description") or "")
+                    url = str(ld.get("msg_link") or ld.get("url") or "")
+                    src_key = str(ld.get("source_key") or "")
+                    budget = ld.get("budget_usd")
+                    kz = inspect_kz_card_payout(
+                        text, title=title, url=url, source_key=src_key, budget_usd=budget
+                    )
+                    if not kz.allowed:
+                        continue
+                    fit = evaluate_ai_swarm_fit(
+                        text, title=title, budget_usd=budget, source_key=src_key, check_gig_filter=True
+                    )
+                    if not fit.is_swarm_fit:
+                        continue
+                    ld["kz_payout"] = verdict_to_dict(kz)
+                    ld["swarm_fit"] = swarm_fit_to_dict(fit)
+                    swarm_leads.append(ld)
+
+                swarm_leads.sort(
+                    key=lambda x: (x.get("swarm_fit", {}).get("swarm_score", 0), x.get("relevance_score", 0)),
+                    reverse=True,
+                )
+                return 200, {"status": "success", "count": len(swarm_leads), "leads": swarm_leads}
+            except Exception as e:
+                return 500, {"status": "error", "message": str(e)}
+
+        # 4c. GET /api/us/blueprint/<lead_id>
+        if path.startswith("/api/us/blueprint/"):
+            parts = path.split("/")
+            if len(parts) >= 5:
+                try:
+                    lead_id = int(parts[4])
+                except ValueError:
+                    return 400, {"error": "Invalid lead ID"}
+
+                lead = None
+                if hasattr(self.lead_storage, "get_lead"):
+                    lead = self.lead_storage.get_lead(lead_id)
+                else:
+                    raw_leads = []
+                    if hasattr(self.lead_storage, "list_leads"):
+                        raw_leads = self.lead_storage.list_leads()
+                    elif hasattr(self.lead_storage, "get_all_leads"):
+                        raw_leads = self.lead_storage.get_all_leads()
+                    for l in raw_leads:
+                        lid = l.get("id") if isinstance(l, dict) else getattr(l, "id", None)
+                        if lid == lead_id:
+                            lead = l
+                            break
+                if not lead:
+                    return 404, {"error": "Lead not found"}
+
+                from ai_swarm_execution_blueprint import blueprint_to_dict, build_ai_swarm_blueprint
+
+                if isinstance(lead, dict):
+                    title = str(lead.get("title") or lead.get("project_title") or "")
+                    text = str(lead.get("text") or lead.get("description") or "")
+                    budget = lead.get("budget_usd")
+                    client = str(lead.get("author") or lead.get("company") or "")
+                    url = str(lead.get("msg_link") or lead.get("url") or "")
+                else:
+                    title = str(getattr(lead, "title", getattr(lead, "project_title", "")) or "")
+                    text = str(getattr(lead, "text", getattr(lead, "description", "")) or "")
+                    budget = getattr(lead, "budget_usd", None)
+                    client = str(getattr(lead, "author", getattr(lead, "company", "")) or "")
+                    url = str(getattr(lead, "msg_link", getattr(lead, "url", "")) or "")
+
+                bp = build_ai_swarm_blueprint(
+                    title=title,
+                    text=text,
+                    budget_usd=budget,
+                    client_name=client,
+                    source_url=url,
+                )
+                return 200, {
+                    "status": "success",
+                    "lead_id": lead_id,
+                    "blueprint": blueprint_to_dict(bp),
+                    "swarm_plan": bp.to_swarm_plan_dict(),
+                }
 
         # 5. GET /api/us/pitch/<lead_id>
         if path.startswith("/api/us/pitch/"):

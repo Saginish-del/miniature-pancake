@@ -491,6 +491,19 @@ def run_benchmark(
         gross = p.budget_usd if (p.budget_usd is not None and p.budget_usd > 0.0) else 500.0
         compare_usd_card_payouts(gross, target_currency="USD_CARD")
 
+    from ai_swarm_niche_scorer import evaluate_ai_swarm_fit
+    from us_freelance_gig_filter import check_freelance_gig_only
+    from us_kz_card_payout_guard import inspect_kz_card_payout
+
+    def _stage_us_kz_card_payout_guard(p: SamplePost) -> None:
+        inspect_kz_card_payout(p.text, title=p.title, source_key=p.source_key, budget_usd=p.budget_usd)
+
+    def _stage_ai_swarm_niche_scorer(p: SamplePost) -> None:
+        evaluate_ai_swarm_fit(p.text, title=p.title, tags=p.stack, budget_usd=p.budget_usd, source_key=p.source_key)
+
+    def _stage_us_freelance_gig_filter(p: SamplePost) -> None:
+        check_freelance_gig_only(p.text, title=p.title, source_key=p.source_key, tags=p.stack)
+
     per_post_stages: list[tuple[str, Callable[[SamplePost], object]]] = [
         ("payment_policy (3 checks)", _stage_payment),
         ("docs_and_kyc_shield.inspect", _stage_docs_shield),
@@ -506,6 +519,9 @@ def run_benchmark(
         ("us_client_vetting", _stage_us_client_vetting),
         ("us_timezone_overlap", _stage_us_timezone_overlap),
         ("us_scoring_and_card_calc", _stage_us_scoring_and_card_calc),
+        ("us_kz_card_payout_guard", _stage_us_kz_card_payout_guard),
+        ("ai_swarm_niche_scorer", _stage_ai_swarm_niche_scorer),
+        ("us_freelance_gig_filter", _stage_us_freelance_gig_filter),
     ]
 
     throughput_results: list[StageResult] = [

@@ -57,9 +57,16 @@ try:
 except ImportError:  # pragma: no cover
     USWorkingNomadsFetcher = None  # type: ignore[assignment,misc]
 
+try:
+    from us_discourse_orders_fetcher import USDiscourseOrdersFetcher
+except ImportError:  # pragma: no cover
+    USDiscourseOrdersFetcher = None  # type: ignore[assignment,misc]
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "DEFAULT_US_DIRECT_SWARM_SOURCES",
+    "DEFAULT_US_GIG_SOURCES",
     "DEFAULT_US_SOURCES",
     "USAggregateReport",
     "USSourceAggregator",
@@ -77,21 +84,29 @@ DEFAULT_US_SOURCES: tuple[str, ...] = (
     "github_fiat",
 )
 
-DEFAULT_US_GIG_SOURCES: tuple[str, ...] = (
-    "us_freelance_projects",
-    "us_opire_usd",
+DEFAULT_US_DIRECT_SWARM_SOURCES: tuple[str, ...] = (
+    "discourse_direct",
     "hn_contract",
     "github_fiat",
 )
 
+DEFAULT_US_GIG_SOURCES: tuple[str, ...] = (
+    "discourse_direct",
+    "hn_contract",
+    "github_fiat",
+    "us_opire_usd",
+)
+
 ALL_US_SOURCES: tuple[str, ...] = (
     *DEFAULT_US_SOURCES,
+    "discourse_direct",
     "us_freelance_projects",
     "us_opire_usd",
     "reddit_direct",
 )
 
 _SOURCE_TYPE_MAP: dict[str, SourceType] = {
+    "discourse_direct": "rss",
     "hn_contract": "rss",
     "remotive": "rss",
     "jobicy": "rss",
@@ -314,6 +329,18 @@ class USSourceAggregator:
                     "worldwide_only": worldwide_only,
                     "exclude_crypto": exclude_crypto,
                 },
+            )
+        elif src == "discourse_direct":
+            if USDiscourseOrdersFetcher is None:
+                raise RuntimeError("USDiscourseOrdersFetcher is unavailable")
+            fetcher = USDiscourseOrdersFetcher(
+                timeout_sec=self.timeout,
+                max_concurrency=self.max_concurrency,
+            )
+            raw = await fetcher.fetch_all(
+                limit_per_board=limit_per_source,
+                max_age_hours=max_age_hours,
+                exclude_crypto=exclude_crypto,
             )
         elif src == "us_opire_usd":
             from us_opire_fiat_fetcher import USOpireFiatFetcher

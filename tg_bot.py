@@ -681,6 +681,8 @@ class ScoutBot:
         self.router.message.register(self._handle_uscalc, Command("uscalc"))
         self.router.message.register(self._handle_uspayouts, Command("uspayouts"))
         self.router.message.register(self._handle_uspitch, Command("uspitch"))
+        self.router.message.register(self._handle_swarmscan, Command("swarmscan"))
+        self.router.message.register(self._handle_blueprint, Command("blueprint"))
         self.router.message.register(self._handle_crm, Command("crm"))
         self.router.message.register(self._handle_bounties, Command("bounties"))
         self.router.message.register(self._handle_export, Command("export"))
@@ -948,6 +950,31 @@ class ScoutBot:
         await message.answer("🇺🇸 Запускаю живой скан US USD → Card (без крипты и W-2)...")
         reply = await handle_usscan_command(raw_arg, limit=8)
         await message.answer(reply)
+
+    async def _handle_swarmscan(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        from us_bot_commands import handle_swarmscan_command
+
+        raw_arg = _extract_command_arg(message.text)
+        await message.answer("🤖 Запускаю прямой AI-Swarm скан (0 бирж, 0 PayPal-only, Wise/Paysend → карта KZ)...")
+        reply = await handle_swarmscan_command(raw_arg, limit=8)
+        await message.answer(reply)
+
+    async def _handle_blueprint(self, message: Message) -> None:
+        if not self._is_admin_message(message):
+            return
+        from us_bot_commands import handle_blueprint_command
+
+        raw_arg = _extract_command_arg(message.text)
+        if not raw_arg.isdigit():
+            await message.answer("Используйте: <code>/blueprint &lt;lead_id&gt;</code>")
+            return
+        lead = self.storage.get_lead(int(raw_arg))
+        if lead is None:
+            await message.answer(f"Лид #{raw_arg} не найден.")
+            return
+        await message.answer(handle_blueprint_command(lead))
 
     def _get_crm_store(self) -> Any:
         from lead_crm import LeadCRMStore

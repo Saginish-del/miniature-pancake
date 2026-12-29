@@ -149,6 +149,8 @@ class USLeadScore:
     estimated_net_usd: float | None
     estimated_net_kzt: float | None
     reasons: tuple[str, ...]
+    kz_payout_verdict: Any = None
+    swarm_fit: Any = None
 
 
 def _resolve_gross_usd(rate: USRateInsight) -> float | None:
@@ -306,6 +308,9 @@ def _reject(
     timezone: TimezoneOverlapReport,
     contact_profile: USContactProfile,
     reasons: list[str],
+    *,
+    kz_payout_verdict: Any = None,
+    swarm_fit: Any = None,
 ) -> USLeadScore:
     if reason and reason not in reasons:
         reasons.insert(0, reason)
@@ -322,6 +327,8 @@ def _reject(
         estimated_net_usd=None,
         estimated_net_kzt=None,
         reasons=tuple(reasons),
+        kz_payout_verdict=kz_payout_verdict,
+        swarm_fit=swarm_fit,
     )
 
 
@@ -334,6 +341,7 @@ def evaluate_us_usd_card_order(
     location: str = "",
     author: str = "",
     company: str = "",
+    contact: str = "",
     budget_hint: str = "",
     tags: Sequence[str] = (),
     require_explicit_usd: bool = False,
@@ -342,6 +350,9 @@ def evaluate_us_usd_card_order(
     usd_kzt_rate: float = 505.0,
     check_docs_shield: bool = True,
     gigs_only: bool = False,
+    no_exchanges: bool = False,
+    no_paypal_only: bool = False,
+    swarm_niche_only: bool = False,
 ) -> USLeadScore:
     """Evaluate and score a US USD-to-Card remote freelance/contract order."""
     text = " ".join((text or "")[:8000].split())[:1400]
@@ -359,13 +370,16 @@ def evaluate_us_usd_card_order(
     )
     rate = parse_us_rate(text, title=title, budget_hint=budget_hint)
     contact_profile = extract_us_contacts(text, title=title, author=author, url=url)
-    contact_hint = " ".join(
+    extracted_contacts = [
         str(x)
         for x in (
             *(getattr(contact_profile, "company_emails", ()) or ()),
             *(getattr(contact_profile, "emails", ()) or ()),
         )[:3]
-    )
+    ]
+    if contact:
+        extracted_contacts.insert(0, str(contact).strip()[:200])
+    contact_hint = " ".join(extracted_contacts)
     vetting = vet_us_client(
         text,
         title=title,
@@ -377,11 +391,43 @@ def evaluate_us_usd_card_order(
     timezone = analyze_us_timezone_overlap(text, title=title, location=location)
 
     reasons: list[str] = []
+    kz_verdict: Any = None
+    swarm_fit: Any = None
 
     # ------------------------------------------------------------------
     # Hard-block gates (strictly allowed=False, score=0)
     # ------------------------------------------------------------------
-    # 0. Full-time job killer when gigs_only=True
+    # 0a. KZ Card Payout & Anti-Exchange Guard (v5)
+    if no_exchanges or no_paypal_only:
+        try:
+            from us_kz_card_payout_guard import inspect_kz_card_payout
+
+            kz_verdict = inspect_kz_card_payout(
+                text,
+                title=title,
+                url=url,
+                contact=contact_hint,
+                source_key=source_key,
+                budget_usd=_resolve_gross_usd(rate),
+                block_exchanges=no_exchanges,
+                block_paypal_only=no_paypal_only,
+                block_stripe_connect_only=no_paypal_only,
+            )
+            if not kz_verdict.allowed:
+                prefix = (
+                    "us_platform_wall"
+                    if kz_verdict.block_category == "exchange_blocked"
+                    else f"us_kz_payout_blocked:{kz_verdict.block_category}"
+                )
+                return _reject(
+                    f"{prefix}: {kz_verdict.block_reason}",
+                    policy, rate, vetting, timezone, contact_profile, reasons,
+                    kz_payout_verdict=kz_verdict,
+                )
+        except Exception:
+            pass
+
+    # 0b. Full-time job killer when gigs_only=True
     if gigs_only:
         try:
             from us_freelance_gig_filter import check_freelance_gig_only
@@ -397,6 +443,30 @@ def evaluate_us_usd_card_order(
                 return _reject(
                     f"us_fulltime_job_excluded: {gig_verdict.reason}",
                     policy, rate, vetting, timezone, contact_profile, reasons,
+                    kz_payout_verdict=kz_verdict,
+                )
+        except Exception:
+            pass
+
+    # 0c. AI-Swarm 20-Agent Niche Fit (v5)
+    if swarm_niche_only or source_key.startswith("us_direct:"):
+        try:
+            from ai_swarm_niche_scorer import evaluate_ai_swarm_fit
+
+            swarm_fit = evaluate_ai_swarm_fit(
+                text,
+                title=title,
+                tags=tags,
+                budget_usd=_resolve_gross_usd(rate),
+                source_key=source_key,
+                check_gig_filter=gigs_only,
+            )
+            if swarm_niche_only and not swarm_fit.is_swarm_fit:
+                return _reject(
+                    f"us_non_swarm_niche: {swarm_fit.reject_reason or 'non_swarm'}",
+                    policy, rate, vetting, timezone, contact_profile, reasons,
+                    kz_payout_verdict=kz_verdict,
+                    swarm_fit=swarm_fit,
                 )
         except Exception:
             pass
@@ -404,12 +474,18 @@ def evaluate_us_usd_card_order(
     # 1. Crypto-only payment
     if policy.crypto_rejected:
         reason = policy.reject_reason or "us_crypto_excluded: crypto_payment_detected"
-        return _reject(reason, policy, rate, vetting, timezone, contact_profile, reasons)
+        return _reject(
+            reason, policy, rate, vetting, timezone, contact_profile, reasons,
+            kz_payout_verdict=kz_verdict, swarm_fit=swarm_fit,
+        )
 
     # 2. W-2 / US residency / citizen / SSN / W-9 / clearance / on-site wall
     if policy.us_residency_w2_rejected:
         reason = policy.reject_reason or "us_w2_residency_wall: us_only_or_w2"
-        return _reject(reason, policy, rate, vetting, timezone, contact_profile, reasons)
+        return _reject(
+            reason, policy, rate, vetting, timezone, contact_profile, reasons,
+            kz_payout_verdict=kz_verdict, swarm_fit=swarm_fit,
+        )
 
     # 3. Hard-block scam
     if vetting.verdict == "hard_block_scam":
@@ -417,28 +493,45 @@ def evaluate_us_usd_card_order(
         return _reject(
             f"us_scam_blocked: {flags}",
             policy, rate, vetting, timezone, contact_profile, reasons,
+            kz_payout_verdict=kz_verdict, swarm_fit=swarm_fit,
         )
 
     # 4. Unpaid / equity-only trap
     if rate.is_unpaid_or_equity_only and not rate.has_usd_rate:
-        return _reject("us_unpaid_trap", policy, rate, vetting, timezone, contact_profile, reasons)
+        return _reject(
+            "us_unpaid_trap", policy, rate, vetting, timezone, contact_profile, reasons,
+            kz_payout_verdict=kz_verdict, swarm_fit=swarm_fit,
+        )
 
     # 5. KYC freelance platform wall (policy + optional docs_and_kyc_shield)
-    is_us_gig_board = gigs_only and source_key in ("us_freelance_projects", "us_opire_usd")
+    is_us_gig_board = (
+        gigs_only
+        and not no_exchanges
+        and source_key in ("us_freelance_projects", "us_opire_usd")
+    )
     if not is_us_gig_board and not policy.allowed and policy.reject_reason.startswith("us_platform_wall:"):
-        return _reject(policy.reject_reason, policy, rate, vetting, timezone, contact_profile, reasons)
+        return _reject(
+            policy.reject_reason, policy, rate, vetting, timezone, contact_profile, reasons,
+            kz_payout_verdict=kz_verdict, swarm_fit=swarm_fit,
+        )
 
     if check_docs_shield and not is_us_gig_board:
         shield_blocked, shield_reason = _check_docs_and_kyc_shield(
             text, title=title, url=url, source_key=source_key
         )
         if shield_blocked:
-            return _reject(shield_reason, policy, rate, vetting, timezone, contact_profile, reasons)
+            return _reject(
+                shield_reason, policy, rate, vetting, timezone, contact_profile, reasons,
+                kz_payout_verdict=kz_verdict, swarm_fit=swarm_fit,
+            )
 
     # 6. Any remaining policy rejection (e.g. non-USD CIS/RUB or missing explicit USD when required)
     if not policy.allowed and not (is_us_gig_board and policy.reject_reason.startswith("us_platform_wall:")):
         reason = policy.reject_reason or "us_non_usd: policy_rejected"
-        return _reject(reason, policy, rate, vetting, timezone, contact_profile, reasons)
+        return _reject(
+            reason, policy, rate, vetting, timezone, contact_profile, reasons,
+            kz_payout_verdict=kz_verdict, swarm_fit=swarm_fit,
+        )
 
     # ------------------------------------------------------------------
     # Additive scoring (0..100)
@@ -447,6 +540,22 @@ def evaluate_us_usd_card_order(
     if gigs_only and is_us_gig_board and rate.has_usd_rate and not rate.is_lowball:
         score += 22
         reasons.append("us_one_off_gig_verified")
+
+    if source_key.startswith("us_direct:"):
+        score += 12
+        reasons.append("direct_client_zero_exchange")
+
+    if swarm_fit is not None and getattr(swarm_fit, "is_swarm_fit", False):
+        tier = getattr(swarm_fit, "tier", "")
+        if tier == "S_SWARM_KILLER":
+            score += 16
+            reasons.append(f"ai_swarm_killer:{getattr(swarm_fit, 'primary_niche', '')}")
+        elif tier == "A_STRONG_FIT":
+            score += 10
+            reasons.append(f"ai_swarm_strong:{getattr(swarm_fit, 'primary_niche', '')}")
+        else:
+            score += 5
+            reasons.append(f"ai_swarm_fit:{getattr(swarm_fit, 'primary_niche', '')}")
 
     # US client & eligibility signals
     if policy.is_us_client:
@@ -544,6 +653,8 @@ def evaluate_us_usd_card_order(
     recommended_rail, est_net_usd, est_net_kzt = _recommend_payout_rail(
         gross_usd, policy.detected_card_rails, usd_kzt_rate
     )
+    if kz_verdict is not None and getattr(kz_verdict, "recommended_pitch_rail", "") and recommended_rail == "paypal_to_card":
+        recommended_rail = kz_verdict.recommended_pitch_rail
 
     return USLeadScore(
         allowed=True,
@@ -558,6 +669,8 @@ def evaluate_us_usd_card_order(
         estimated_net_usd=est_net_usd,
         estimated_net_kzt=est_net_kzt,
         reasons=tuple(reasons),
+        kz_payout_verdict=kz_verdict,
+        swarm_fit=swarm_fit,
     )
 
 
@@ -589,4 +702,6 @@ def score_to_dict(res: USLeadScore) -> dict[str, Any]:
         "vetting": _to_json_safe(res.vetting),
         "timezone": _to_json_safe(res.timezone),
         "contact_profile": _to_json_safe(res.contact_profile),
+        "kz_payout_verdict": _to_json_safe(res.kz_payout_verdict),
+        "swarm_fit": _to_json_safe(res.swarm_fit),
     }
