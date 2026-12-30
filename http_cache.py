@@ -30,12 +30,19 @@ class PersistentHttpCache:
 
     def __init__(self, db_path: Path | str = ":memory:") -> None:
         raw_path = str(db_path)
-        if raw_path != ":memory:":
+        is_memory = raw_path == ":memory:"
+        if not is_memory:
             Path(raw_path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(raw_path, timeout=5.0)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA busy_timeout=5000")
-        self._init_schema()
+        self._conn = sqlite3.connect(raw_path, timeout=10.0)
+        try:
+            self._conn.row_factory = sqlite3.Row
+            self._conn.execute("PRAGMA busy_timeout=5000")
+            if not is_memory:
+                self._conn.execute("PRAGMA journal_mode=WAL")
+            self._init_schema()
+        except Exception:
+            self.close()
+            raise
 
     def _init_schema(self) -> None:
         with self._conn:
@@ -165,12 +172,17 @@ class PersistentHttpCache:
         """Delete cache entries not updated within `older_than_days` and return removed count."""
         days = max(0, int(older_than_days))
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        op = "<=" if days == 0 else "<"
         with self._conn:
-            cur = self._conn.execute(
-                f"DELETE FROM http_cache WHERE updated_at != '' AND updated_at {op} ?",
-                (cutoff,),
-            )
+            if days == 0:
+                cur = self._conn.execute(
+                    "DELETE FROM http_cache WHERE updated_at != '' AND updated_at <= ?",
+                    (cutoff,),
+                )
+            else:
+                cur = self._conn.execute(
+                    "DELETE FROM http_cache WHERE updated_at != '' AND updated_at < ?",
+                    (cutoff,),
+                )
         return max(0, int(cur.rowcount))
 
     def close(self) -> None:

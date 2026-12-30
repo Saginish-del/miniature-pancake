@@ -562,6 +562,10 @@ class USHNContractFetcher:
 
     def _fetch_json_sync(self, url: str) -> dict[str, Any]:
         """Fetch and decode JSON from an Algolia HN URL using stdlib urllib."""
+        parsed = urllib.parse.urlsplit((url or "").strip())
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            raise ValueError(f"Unsupported URL scheme: {parsed.scheme!r}")
+        max_bytes = 4 * 1024 * 1024
         req = urllib.request.Request(
             url,
             headers={
@@ -574,7 +578,9 @@ class USHNContractFetcher:
             status = getattr(resp, "status", 200)
             if status >= 400:
                 raise urllib.error.HTTPError(url, status, f"HTTP {status}", resp.headers, None)
-            raw_bytes = resp.read()
+            raw_bytes = resp.read(max_bytes + 1)
+            if len(raw_bytes) > max_bytes:
+                raise ValueError(f"HN Algolia response exceeded {max_bytes} bytes")
         decoded = raw_bytes.decode("utf-8", errors="replace")
         payload = json.loads(decoded)
         return payload if isinstance(payload, dict) else {}

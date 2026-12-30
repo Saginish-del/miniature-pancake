@@ -3,6 +3,7 @@ import json
 import re
 import urllib.request
 import urllib.error
+from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone, timedelta
 from typing import Any, List, Optional
@@ -12,6 +13,7 @@ from contracts import (
 )
 
 US_FREELANCE_SUBREDDITS = ('forhire', 'freelance_forhire', 'jobbit', 'B2BForHire', 'RemoteJobs')
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024 + 1
 
 class USRedditDirectFetcher:
     def __init__(self, user_agent: str = DEFAULT_REDDIT_USER_AGENT):
@@ -21,9 +23,15 @@ class USRedditDirectFetcher:
         return urllib.request.Request(url, headers={'User-Agent': self.user_agent})
 
     def _fetch_url(self, url: str) -> str:
+        parsed = urlparse(url)
+        if parsed.scheme not in ('http', 'https'):
+            raise ValueError(f"Disallowed URL scheme: {parsed.scheme!r}")
         req = self._get_request(url)
         with urllib.request.urlopen(req, timeout=10) as response:
-            return response.read().decode('utf-8')
+            data = response.read(MAX_RESPONSE_BYTES)
+            if len(data) >= MAX_RESPONSE_BYTES:
+                raise ValueError(f"Response exceeds maximum size of {MAX_RESPONSE_BYTES - 1} bytes")
+            return data.decode('utf-8')
 
     def parse_reddit_us_json(self, data: dict, subreddit: str) -> List[ExternalItem]:
         items = []
@@ -108,5 +116,11 @@ class USRedditDirectFetcher:
             return ExternalFetchResult(SOURCE_REDDIT, subreddit, error=str(e))
 
     async def fetch_all(self) -> List[ExternalFetchResult]:
-        tasks = [self.fetch_subreddit(sub) for sub in US_FREELANCE_SUBREDDITS]
+        semaphore = asyncio.Semaphore(4)
+
+        async def _bounded_fetch(sub: str) -> ExternalFetchResult:
+            async with semaphore:
+                return await self.fetch_subreddit(sub)
+
+        tasks = [_bounded_fetch(sub) for sub in US_FREELANCE_SUBREDDITS]
         return await asyncio.gather(*tasks)

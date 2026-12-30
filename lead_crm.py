@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import html
+import math
 from pathlib import Path
 import sqlite3
 
@@ -23,6 +24,7 @@ CRM_STAGES: tuple[str, ...] = (
 )
 _CRM_STAGES_SET: frozenset[str] = frozenset(CRM_STAGES)
 _TERMINAL_STAGES: frozenset[str] = frozenset({"won", "lost", "skipped"})
+_TERMINAL_STAGES_SORTED: tuple[str, ...] = tuple(sorted(_TERMINAL_STAGES))
 _FUNNEL_STAGES: tuple[str, ...] = ("applied", "replied", "negotiation", "won", "lost")
 
 _STAGE_LABELS: dict[str, str] = {
@@ -34,6 +36,9 @@ _STAGE_LABELS: dict[str, str] = {
     "lost": "Lost",
     "skipped": "Skipped",
 }
+
+_SQLITE_CONNECT_TIMEOUT_SECONDS = 10.0
+_SQLITE_BUSY_TIMEOUT_MS = 5000
 
 _CREATE_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS lead_crm (
@@ -57,10 +62,56 @@ CREATE INDEX IF NOT EXISTS idx_lead_crm_follow_up ON lead_crm (follow_up_at)
 WHERE follow_up_at != ''
 """
 
-_SELECT_COLS = (
-    "lead_id, stage, agreed_usd, agreed_kzt, "
-    "payment_rail, notes, follow_up_at, updated_at"
+_ALLOWED_SELECT_COLUMNS: tuple[str, ...] = (
+    "lead_id",
+    "stage",
+    "agreed_usd",
+    "agreed_kzt",
+    "payment_rail",
+    "notes",
+    "follow_up_at",
+    "updated_at",
 )
+_SELECT_COLS = ", ".join(_ALLOWED_SELECT_COLUMNS)
+_TERMINAL_PLACEHOLDERS = ", ".join("?" for _ in _TERMINAL_STAGES_SORTED)
+
+_SELECT_BY_LEAD_ID_SQL = (
+    "SELECT " + _SELECT_COLS + " FROM lead_crm WHERE lead_id = ?"
+)
+_SELECT_ALL_DEALS_SQL = (
+    "SELECT " + _SELECT_COLS + " FROM lead_crm "
+    "ORDER BY updated_at DESC, lead_id DESC LIMIT ?"
+)
+_SELECT_DEALS_BY_STAGE_SQL = (
+    "SELECT " + _SELECT_COLS + " FROM lead_crm "
+    "WHERE stage = ? ORDER BY updated_at DESC, lead_id DESC LIMIT ?"
+)
+_SELECT_DUE_FOLLOWUPS_SQL = (
+    "SELECT " + _SELECT_COLS + " FROM lead_crm "
+    "WHERE follow_up_at != '' AND stage NOT IN (" + _TERMINAL_PLACEHOLDERS + ") "
+    "ORDER BY follow_up_at ASC, lead_id ASC"
+)
+
+
+def _is_file_backed_target(target: str) -> bool:
+    stripped = target.strip()
+    if not stripped or stripped == ":memory:":
+        return False
+    lowered = stripped.lower()
+    if lowered.startswith("file::memory:") or "mode=memory" in lowered:
+        return False
+    return True
+
+
+def _is_file_backed_connection(conn: sqlite3.Connection) -> bool:
+    try:
+        rows = conn.execute("PRAGMA database_list").fetchall()
+    except sqlite3.Error:
+        return False
+    for row in rows:
+        if len(row) >= 3 and row[1] == "main":
+            return bool(str(row[2] or "").strip())
+    return False
 
 
 def _utc_now_iso() -> str:
@@ -95,7 +146,7 @@ def _normalize_usd(value: float | None) -> float | None:
     if value is None:
         return None
     val = float(value)
-    if val != val or val < 0:
+    if not math.isfinite(val) or val < 0:
         raise ValueError(f"agreed_usd must be a non-negative number, got {value!r}")
     return round(val, 2)
 
@@ -154,11 +205,26 @@ class LeadCRMStore:
         if isinstance(db, sqlite3.Connection):
             self._conn = db
             self._owns_conn = False
+            is_file_backed = _is_file_backed_connection(self._conn)
         else:
             target = str(db)
-            self._conn = sqlite3.connect(target)
+            self._conn = sqlite3.connect(
+                target,
+                timeout=_SQLITE_CONNECT_TIMEOUT_SECONDS,
+            )
             self._owns_conn = True
+            is_file_backed = _is_file_backed_target(target)
+        self._configure_connection(is_file_backed=is_file_backed)
         self._init_schema()
+
+    def _configure_connection(self, *, is_file_backed: bool) -> None:
+        try:
+            self._conn.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
+            if is_file_backed:
+                self._conn.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.Error:
+            if self._owns_conn:
+                raise
 
     def _init_schema(self) -> None:
         with self._conn:
@@ -267,10 +333,7 @@ class LeadCRMStore:
 
     def get_deal(self, lead_id: int) -> DealRecord | None:
         """Return the deal record for ``lead_id``, or None if not found."""
-        cur = self._conn.execute(
-            f"SELECT {_SELECT_COLS} FROM lead_crm WHERE lead_id = ?",
-            (int(lead_id),),
-        )
+        cur = self._conn.execute(_SELECT_BY_LEAD_ID_SQL, (int(lead_id),))
         row = cur.fetchone()
         return _row_to_deal(row) if row is not None else None
 
@@ -284,17 +347,9 @@ class LeadCRMStore:
         lim = max(1, int(limit))
         if stage is not None:
             valid_stage = _validate_stage(stage)
-            cur = self._conn.execute(
-                f"SELECT {_SELECT_COLS} FROM lead_crm "
-                "WHERE stage = ? ORDER BY updated_at DESC, lead_id DESC LIMIT ?",
-                (valid_stage, lim),
-            )
+            cur = self._conn.execute(_SELECT_DEALS_BY_STAGE_SQL, (valid_stage, lim))
         else:
-            cur = self._conn.execute(
-                f"SELECT {_SELECT_COLS} FROM lead_crm "
-                "ORDER BY updated_at DESC, lead_id DESC LIMIT ?",
-                (lim,),
-            )
+            cur = self._conn.execute(_SELECT_ALL_DEALS_SQL, (lim,))
         return [_row_to_deal(row) for row in cur.fetchall()]
 
     def list_due_followups(self, *, now_iso: str | None = None) -> list[DealRecord]:
@@ -303,13 +358,7 @@ class LeadCRMStore:
         if cutoff is None:
             raise ValueError(f"Invalid now_iso timestamp: {now_iso!r}")
 
-        placeholders = ", ".join("?" for _ in _TERMINAL_STAGES)
-        cur = self._conn.execute(
-            f"SELECT {_SELECT_COLS} FROM lead_crm "
-            f"WHERE follow_up_at != '' AND stage NOT IN ({placeholders}) "
-            "ORDER BY follow_up_at ASC, lead_id ASC",
-            tuple(sorted(_TERMINAL_STAGES)),
-        )
+        cur = self._conn.execute(_SELECT_DUE_FOLLOWUPS_SQL, _TERMINAL_STAGES_SORTED)
         due: list[DealRecord] = []
         for row in cur.fetchall():
             deal = _row_to_deal(row)

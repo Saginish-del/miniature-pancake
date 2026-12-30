@@ -121,10 +121,14 @@ class WatchlistStore:
             self._owns_conn = False
         else:
             db_str = str(db)
-            if db_str != ":memory:":
+            is_file_backed = db_str != ":memory:"
+            if is_file_backed:
                 Path(db_str).parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(db_str)
+            self._conn = sqlite3.connect(db_str, timeout=10.0)
             self._owns_conn = True
+            self._conn.execute("PRAGMA busy_timeout=5000")
+            if is_file_backed:
+                self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.row_factory = sqlite3.Row
         self.init_db()
 

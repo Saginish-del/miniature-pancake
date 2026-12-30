@@ -20,7 +20,7 @@ from contracts import ExternalFetchResult, ExternalItem, SOURCE_RSS
 
 logger = logging.getLogger(__name__)
 
-MAX_FEED_BYTES: int = 6 * 1024 * 1024  # 2 MiB hard cap
+MAX_FEED_BYTES: int = 6 * 1024 * 1024  # 6 MiB hard cap
 DEFAULT_HTTP_TIMEOUT_SEC: float = 20.0
 DEFAULT_MAX_CONCURRENCY: int = 4
 DEFAULT_USER_AGENT: str = "tg-scout-radar/2.0"
@@ -102,6 +102,13 @@ _WORLDWIDE_REGION_TOKENS: tuple[str, ...] = (
     "remote",
     "all",
 )
+
+
+def _validate_http_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Unsupported or invalid URL scheme for feed URL: {url!r}")
+    return url
 
 
 def _strip_ns(tag: str) -> str:
@@ -280,11 +287,11 @@ async def _read_limited_bytes(response: aiohttp.ClientResponse, *, max_bytes: in
     cl_header = response.headers.get("Content-Length") if response.headers else None
     if cl_header:
         try:
-            if int(cl_header) > max_bytes:
-                raise ValueError(f"Response Content-Length {cl_header} exceeds limit of {max_bytes} bytes")
-        except ValueError as exc:
-            if "exceeds limit" in str(exc):
-                raise
+            cl_val = int(cl_header)
+        except (TypeError, ValueError):
+            cl_val = None
+        if cl_val is not None and cl_val > max_bytes:
+            raise ValueError(f"Response Content-Length {cl_header} exceeds limit of {max_bytes} bytes")
 
     chunks: list[bytes] = []
     total = 0
@@ -296,7 +303,7 @@ async def _read_limited_bytes(response: aiohttp.ClientResponse, *, max_bytes: in
             chunks.append(chunk)
         return b"".join(chunks)
 
-    data = await response.read()
+    data = await response.read(max_bytes + 1)
     if len(data) > max_bytes:
         raise ValueError(f"Response body exceeds limit of {max_bytes} bytes")
     return data
@@ -587,6 +594,7 @@ class USRSSBoardsFetcher:
         exclude_crypto: bool = True,
     ) -> ExternalFetchResult:
         try:
+            _validate_http_url(url)
             async with session.get(url, headers=self._rss_headers()) as resp:
                 if resp.status != 200:
                     return ExternalFetchResult(
@@ -633,6 +641,7 @@ class USRSSBoardsFetcher:
         worldwide_only: bool = True,
     ) -> ExternalFetchResult:
         try:
+            _validate_http_url(FOURDAYWEEK_API_URL)
             async with session.get(FOURDAYWEEK_API_URL, headers=self._json_headers()) as resp:
                 if resp.status != 200:
                     return ExternalFetchResult(

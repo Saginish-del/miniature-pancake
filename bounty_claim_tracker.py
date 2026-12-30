@@ -21,6 +21,9 @@ CLAIM_STATUSES: tuple[str, ...] = (
 _VALID_STATUSES: frozenset[str] = frozenset(CLAIM_STATUSES)
 _ACTIVE_STATUSES: tuple[str, ...] = ("watching", "building", "pr_open")
 _IN_FLIGHT_STATUSES: frozenset[str] = frozenset({"building", "pr_open"})
+_UPDATABLE_CLAIM_COLUMNS: frozenset[str] = frozenset(
+    {"status", "updated_at", "pr_url", "notes"}
+)
 
 _STATUS_BADGES: dict[str, str] = {
     "watching": "WATCHING",
@@ -115,10 +118,16 @@ class BountyClaimStore:
         if not self._is_memory:
             path = Path(self._db_path_str)
             path.parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(str(path), check_same_thread=False)
+            self._conn = sqlite3.connect(
+                str(path), check_same_thread=False, timeout=10.0
+            )
+            self._conn.execute("PRAGMA busy_timeout=5000;")
             self._conn.execute("PRAGMA journal_mode=WAL;")
         else:
-            self._conn = sqlite3.connect(":memory:", check_same_thread=False)
+            self._conn = sqlite3.connect(
+                ":memory:", check_same_thread=False, timeout=10.0
+            )
+            self._conn.execute("PRAGMA busy_timeout=5000;")
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys=ON;")
         self._init_schema()
@@ -248,15 +257,22 @@ class BountyClaimStore:
     ) -> BountyClaim | None:
         """Update status (and optionally pr_url / notes) for a claim by ID."""
         valid_status = _validate_status(status)
-        assignments = ["status = ?", "updated_at = ?"]
-        params: list[Any] = [valid_status, _utc_now_iso()]
-
+        updates: dict[str, Any] = {
+            "status": valid_status,
+            "updated_at": _utc_now_iso(),
+        }
         if pr_url is not None:
-            assignments.append("pr_url = ?")
-            params.append(str(pr_url).strip())
+            updates["pr_url"] = str(pr_url).strip()
         if notes is not None:
-            assignments.append("notes = ?")
-            params.append(str(notes).strip())
+            updates["notes"] = str(notes).strip()
+
+        assignments: list[str] = []
+        params: list[Any] = []
+        for col, val in updates.items():
+            if col not in _UPDATABLE_CLAIM_COLUMNS:
+                raise ValueError(f"Unsupported column for update: {col!r}")
+            assignments.append(f"{col} = ?")
+            params.append(val)
 
         params.append(int(claim_id))
         cursor = self._conn.execute(

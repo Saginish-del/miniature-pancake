@@ -1423,7 +1423,7 @@ class ScoutService:
         if not tasks:
             return ScanReport()
 
-        reports: list[ScanReport] = list(await asyncio.gather(*tasks))
+        raw_reports = await asyncio.gather(*tasks, return_exceptions=True)
 
         combined_leads: list[Lead] = []
         combined_errors: list[str] = []
@@ -1439,7 +1439,12 @@ class ScoutService:
         budget_rejected = 0
         author_muted = 0
 
-        for rep in reports:
+        for rep in raw_reports:
+            if isinstance(rep, BaseException):
+                if isinstance(rep, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
+                    raise rep
+                combined_errors.append(f"scan_task_error: {rep}")
+                continue
             scanned_chats += rep.scanned_chats
             fetched_messages += rep.fetched_messages
             matched_orders += rep.matched_orders

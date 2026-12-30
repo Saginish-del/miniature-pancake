@@ -2,6 +2,7 @@ import asyncio
 import html
 import json
 import re
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -9,6 +10,13 @@ from typing import Any
 from contracts import ExternalItem, ExternalFetchResult, SOURCE_RSS
 
 JOBICY_API_URL = "https://jobicy.com/api/v2/remote-jobs"
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024 + 1
+REQUEST_TIMEOUT_SECONDS = 15
+
+def _validate_url(url: str) -> None:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ValueError(f"Unsupported URL scheme: {parsed.scheme!r}")
 
 def _strip_html(text: str) -> str:
     if not text:
@@ -88,11 +96,15 @@ class USJobicyFetcher:
         try:
             loop = asyncio.get_running_loop()
             def _fetch_sync():
+                _validate_url(JOBICY_API_URL)
                 req = urllib.request.Request(JOBICY_API_URL, headers={"User-Agent": "tg-scout-radar/2.0"})
-                with urllib.request.urlopen(req, timeout=15) as response:
+                with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_SECONDS) as response:
                     if response.status != 200:
                         raise Exception(f"HTTP {response.status}")
-                    return json.loads(response.read().decode("utf-8"))
+                    raw = response.read(MAX_RESPONSE_BYTES)
+                    if len(raw) >= MAX_RESPONSE_BYTES:
+                        raise ValueError(f"Response exceeded maximum size of {MAX_RESPONSE_BYTES - 1} bytes")
+                    return json.loads(raw.decode("utf-8"))
 
             data = await loop.run_in_executor(None, _fetch_sync)
             items = parse_jobicy_payload(data, limit=count, max_age_hours=max_age_hours, worldwide_only=worldwide_only)

@@ -30,6 +30,27 @@ _SELECT_COLS = (
     "legal_docs_blocked, error_streak, last_error, last_run_at, health_score"
 )
 
+_SELECT_ONE_SQL = (
+    "SELECT source_type, target, runs, fetched_total, leads_yielded, "
+    "legal_docs_blocked, error_streak, last_error, last_run_at, health_score "
+    "FROM source_health WHERE source_type = ? AND target = ?"
+)
+
+_SELECT_ALL_SQL = (
+    "SELECT source_type, target, runs, fetched_total, leads_yielded, "
+    "legal_docs_blocked, error_streak, last_error, last_run_at, health_score "
+    "FROM source_health "
+    "ORDER BY health_score DESC, leads_yielded DESC, runs DESC LIMIT ?"
+)
+
+_SELECT_UNHEALTHY_SQL = (
+    "SELECT source_type, target, runs, fetched_total, leads_yielded, "
+    "legal_docs_blocked, error_streak, last_error, last_run_at, health_score "
+    "FROM source_health "
+    "WHERE runs >= ? AND (error_streak >= ? OR health_score <= ?) "
+    "ORDER BY health_score ASC, error_streak DESC, runs DESC"
+)
+
 
 @dataclass(slots=True)
 class SourceHealthMetrics:
@@ -139,12 +160,14 @@ class SourceHealthTracker:
             self._owns_conn = False
         else:
             db_str = str(db)
-            if db_str != ":memory:":
+            is_file_backed = db_str != ":memory:" and bool(db_str.strip())
+            if is_file_backed:
                 Path(db_str).parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(db_str, timeout=30.0)
+            self._conn = sqlite3.connect(db_str, timeout=10.0)
             self._owns_conn = True
-            self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA busy_timeout=5000")
+            if is_file_backed:
+                self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute(_CREATE_TABLE_SQL)
         self._conn.commit()
 
@@ -228,20 +251,13 @@ class SourceHealthTracker:
         """Fetch health metrics for a specific source_type and target."""
         stype = str(source_type or "").strip().lower()
         tgt = str(target or "").strip()
-        row = self._conn.execute(
-            f"SELECT {_SELECT_COLS} FROM source_health WHERE source_type = ? AND target = ?",
-            (stype, tgt),
-        ).fetchone()
+        row = self._conn.execute(_SELECT_ONE_SQL, (stype, tgt)).fetchone()
         return _row_to_metrics(row) if row is not None else None
 
     def list_all(self, limit: int = 100) -> list[SourceHealthMetrics]:
         """List tracked sources ordered by health_score descending."""
         lim = max(1, int(limit))
-        rows = self._conn.execute(
-            f"SELECT {_SELECT_COLS} FROM source_health "
-            "ORDER BY health_score DESC, leads_yielded DESC, runs DESC LIMIT ?",
-            (lim,),
-        ).fetchall()
+        rows = self._conn.execute(_SELECT_ALL_SQL, (lim,)).fetchall()
         return [_row_to_metrics(r) for r in rows]
 
     def find_unhealthy_sources(
@@ -252,9 +268,7 @@ class SourceHealthTracker:
     ) -> list[SourceHealthMetrics]:
         """Identify sources with repeated errors or persistently low health scores."""
         rows = self._conn.execute(
-            f"SELECT {_SELECT_COLS} FROM source_health "
-            "WHERE runs >= ? AND (error_streak >= ? OR health_score <= ?) "
-            "ORDER BY health_score ASC, error_streak DESC, runs DESC",
+            _SELECT_UNHEALTHY_SQL,
             (max(1, int(min_runs)), max(1, int(max_error_streak)), int(max_health_score)),
         ).fetchall()
         return [_row_to_metrics(r) for r in rows]

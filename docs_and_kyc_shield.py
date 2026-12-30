@@ -24,6 +24,7 @@ __all__ = [
 ]
 
 _MAX_SCAN_CHARS = 6000
+_MAX_RAW_JOIN_CHARS = 12000
 _NEG_BEFORE_WINDOW = 48
 _NEG_AFTER_WINDOW = 30
 
@@ -112,6 +113,11 @@ _BLOCKED_PLATFORM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     for token in BLOCKED_KYC_PLATFORMS
 )
 
+_BLOCKED_PLATFORM_COMBINED_RE = re.compile(
+    rf"(?<![a-z0-9])(?:{'|'.join(re.escape(t) for t in sorted(BLOCKED_KYC_PLATFORMS, key=len, reverse=True))})(?![a-z0-9])",
+    re.IGNORECASE,
+)
+
 # ---------------------------------------------------------------------------
 # 2. Negation / verified no-docs detection (linear, zero ReDoS)
 # ---------------------------------------------------------------------------
@@ -119,7 +125,7 @@ _BLOCKED_PLATFORM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 _CLAUSE_SPLIT_BEFORE_RE = re.compile(r"[.;!?\n\r()]")
 _CLAUSE_SPLIT_AFTER_RE = re.compile(r"[.;!?\n\r()]")
 _POSITIVE_OVERRIDE_AFTER_COMMA_RE = re.compile(
-    rf",[^,;:\n]{{0,18}}{_W_START}(?:" 
+    rf",[^,;:\n]{{0,18}}{_W_START}(?:"
     r"нуж(?:ен|на|но|ны)|требу(?:ется|ются)|обязател(?:ен|ьна|ьно|ьны)"
     r"|только|оформлени[ея]|подписани[ея]|заключени[ея]|предостав(?:ить|ление)"
     r"|через|понадобит(?:ся|ся)|need(?:ed|s)?|require(?:d|s)?|must|via|through"
@@ -128,7 +134,7 @@ _POSITIVE_OVERRIDE_AFTER_COMMA_RE = re.compile(
 )
 
 _NEG_BEFORE_SIMPLE_RE = re.compile(
-    rf"{_W_START}(?:" 
+    rf"{_W_START}(?:"
     r"без"
     r"|не\s+через"
     r"|не\s+на"
@@ -148,7 +154,7 @@ _NEG_BEFORE_SIMPLE_RE = re.compile(
 )
 
 _NEG_AFTER_SIMPLE_RE = re.compile(
-    r"^\s{0,3}(?:[,-]?\s{0,3})?(?:" 
+    r"^\s{0,3}(?:[,-]?\s{0,3})?(?:"
     r"не\s+нуж(?:ен|на|но|ны)"
     r"|не\s+требу(?:ется|ются)"
     r"|не\s+обязател(?:ен|ьна|ьно|ьны)"
@@ -288,7 +294,7 @@ _LEGAL_ENTITY_TAX_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "legal_entity_ru",
         re.compile(
-            rf"{_W_START}(?:" 
+            rf"{_W_START}(?:"
             r"ип|тоо|ооо|оао|зао|пао|фоп|флп"
             r"|юр\.?\s*лиц[оауе]?|юридическ(?:ое|ого|ому|им|ом)\s+лиц[оауе]?"
             rf"){_W_END}",
@@ -304,7 +310,7 @@ _LEGAL_ENTITY_TAX_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "self_employed",
         re.compile(
-            rf"{_W_START}(?:" 
+            rf"{_W_START}(?:"
             r"самозанят(?:ый|ая|ое|ые|ого|ой|ому|ым|ых|ость|ости|остью)"
             r"|статус\s+сз|оформлени[ея]\s+сз|нужн[ао]\s+сз|по\s+сз"
             r"|сз|нпд|плательщик\s+нпд|по\s+нпд"
@@ -315,7 +321,7 @@ _LEGAL_ENTITY_TAX_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "tax_regime_kz_ru",
         re.compile(
-            rf"{_W_START}(?:" 
+            rf"{_W_START}(?:"
             r"патент(?:ом|а|у)?|усн|осно|енпф|осмс|ипн|кпн|ндс"
             rf"){_W_END}",
             re.IGNORECASE,
@@ -324,7 +330,7 @@ _LEGAL_ENTITY_TAX_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "accounting_docs",
         re.compile(
-            rf"{_W_START}(?:" 
+            rf"{_W_START}(?:"
             r"эсф|авр|эавр|снт|упд|торг-?12|эдо"
             r"|акт(?:ы|ов)?\s+выполненных\s+работ"
             r"|закрывающ(?:ие|их|ими)\s+документ(?:ы|ов|ами)"
@@ -340,7 +346,7 @@ _LEGAL_ENTITY_TAX_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "tax_ids_bank_requisites",
         re.compile(
-            rf"{_W_START}(?:" 
+            rf"{_W_START}(?:"
             r"бин|инн|кпп|огрн|огрнип|оквэд|бик|иик"
             rf"){_W_END}",
             re.IGNORECASE,
@@ -357,7 +363,7 @@ _LEGAL_ENTITY_TAX_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "gov_procurement",
         re.compile(
-            rf"{_W_START}(?:" 
+            rf"{_W_START}(?:"
             r"esf\.gov\.kz|goszakup\.gov\.kz|госзакупк[иа]|самрук-?казын[аы]|44-?фз|223-?фз"
             rf"){_W_END}",
             re.IGNORECASE,
@@ -366,7 +372,7 @@ _LEGAL_ENTITY_TAX_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "bank_transfer_invoice",
         re.compile(
-            rf"{_W_START}(?:" 
+            rf"{_W_START}(?:"
             r"безнал(?:ом|а|у|е|ичн(?:ый|ого|ому|ым|ом)\s+расч[её]т)?"
             r"|на\s+р\s*/\s*с"
             r"|на\s+расч[её]тн(?:ый|ого|ому)\s+сч[её]т[ауе]?"
@@ -381,7 +387,7 @@ _CONTRACT_HR_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "contract_gph_services",
         re.compile(
-            rf"{_W_START}(?:" 
+            rf"{_W_START}(?:"
             r"договор[ауом]?\s+гпх|по\s+гпх|гпх"
             r"|договор[ауом]?\s+подряда"
             r"|договор[ауом]?\s+оказания\s+услуг"
@@ -396,7 +402,7 @@ _CONTRACT_HR_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "employment_tk",
         re.compile(
-            rf"{_W_START}(?:" 
+            rf"{_W_START}(?:"
             r"трудов(?:ой|ого|ому|ым)\s+договор[ауе]?"
             r"|тк\s+рф|тк\s+рк"
             r"|официальн(?:ое|ого)\s+трудоустройств[оа]"
@@ -410,7 +416,7 @@ _CONTRACT_HR_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "hr_security_docs",
         re.compile(
-            rf"{_W_START}(?:" 
+            rf"{_W_START}(?:"
             r"справк[аиу]\s+о\s+несудимости"
             r"|проверк[аиу]\s+сб|служб[аыуе]\s+безопасности"
             r"|паспортн(?:ые|ых)\s+данн(?:ые|ых)"
@@ -429,7 +435,7 @@ _GLOBAL_KYC_TAX_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "kyc_kyb_aml",
         re.compile(
-            r"\b(?:" 
+            r"\b(?:"
             r"kyc|kyb|aml\s+verification"
             r"|id\s+verification|identity\s+verification"
             r"|passport\s+required|government\s+id"
@@ -441,7 +447,7 @@ _GLOBAL_KYC_TAX_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "us_global_tax_forms",
         re.compile(
-            r"\b(?:" 
+            r"\b(?:"
             r"w-?2|w-?9|w-?8ben|1099|tin|ssn|ein"
             r"|vat\s+invoice|vat\s+number|tax\s+invoice|tax\s+residency"
             r")\b",
@@ -451,7 +457,7 @@ _GLOBAL_KYC_TAX_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "corporate_b2b_hr",
         re.compile(
-            r"\b(?:" 
+            r"\b(?:"
             r"registered\s+company|llc\s+required|ltd\s+required"
             r"|b2b\s+contract|b2b\s+invoice"
             r"|stripe\s+connect|payoneer\s+kyc"
@@ -461,6 +467,15 @@ _GLOBAL_KYC_TAX_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
 )
+
+
+def _collapse_whitespace(text: str, *, max_raw: int = _MAX_RAW_JOIN_CHARS, max_out: int = _MAX_SCAN_CHARS) -> str:
+    """Collapse repeated whitespace in linear time while preserving line boundaries."""
+    bounded = text[:max_raw]
+    if "\n" not in bounded and "\r" not in bounded:
+        return " ".join(bounded.split())[:max_out]
+    lines = [" ".join(line.split()) for line in bounded.splitlines()]
+    return "\n".join(line for line in lines if line)[:max_out]
 
 
 def _is_negated(text: str, start: int, end: int) -> bool:
@@ -498,33 +513,62 @@ def _collect_matches(
     seen: set[str] = set()
     for _label, pattern in rules:
         for match in pattern.finditer(text):
-            if allow_negation and _is_negated(text, match.start(), match.end()):
-                continue
             snippet = match.group(0).strip()
             key = snippet.lower()
-            if key and key not in seen:
-                seen.add(key)
-                hits.append(snippet)
+            if not key or key in seen:
+                continue
+            if allow_negation and _is_negated(text, match.start(), match.end()):
+                continue
+            seen.add(key)
+            hits.append(snippet)
     return hits
 
+
+def _collect_single_pattern_matches(
+    text: str,
+    pattern: re.Pattern[str],
+    *,
+    allow_negation: bool = True,
+) -> list[str]:
+    """Return deduplicated matched signal snippets for a single compiled pattern."""
+    hits: list[str] = []
+    seen: set[str] = set()
+    for match in pattern.finditer(text):
+        snippet = match.group(0).strip()
+        key = snippet.lower()
+        if not key or key in seen:
+            continue
+        if allow_negation and _is_negated(text, match.start(), match.end()):
+            continue
+        seen.add(key)
+        hits.append(snippet)
+    return hits
+
+
+_BARE_META_TOKENS: tuple[str, ...] = (
+    "kwork",
+    "freelancehunt",
+    "intwork",
+    "upwork",
+    "fiverr",
+    "toptal",
+    "youdo",
+    "workzilla",
+    "weblancer",
+    "fl_ru",
+)
 
 _BARE_META_PLATFORM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (
         token,
         re.compile(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", re.IGNORECASE),
     )
-    for token in (
-        "kwork",
-        "freelancehunt",
-        "intwork",
-        "upwork",
-        "fiverr",
-        "toptal",
-        "youdo",
-        "workzilla",
-        "weblancer",
-        "fl_ru",
-    )
+    for token in _BARE_META_TOKENS
+)
+
+_BARE_META_PLATFORM_COMBINED_RE = re.compile(
+    rf"(?<![a-z0-9])(?:{'|'.join(re.escape(t) for t in _BARE_META_TOKENS)})(?![a-z0-9])",
+    re.IGNORECASE,
 )
 
 
@@ -539,20 +583,22 @@ def _find_blocked_platform_in_meta(
     hits: list[str] = []
     seen: set[str] = set()
     fields: list[str] = [url, contact, source_key, *outbound_urls]
+    unique_bounded: list[str] = []
+    seen_fields: set[str] = set()
     for raw in fields:
         if not raw:
             continue
         bounded = str(raw)[:_MAX_SCAN_CHARS]
-        for token, pattern in _BLOCKED_PLATFORM_PATTERNS:
-            if token in seen:
-                continue
-            if pattern.search(bounded):
-                seen.add(token)
-                hits.append(token)
-        for token, pattern in _BARE_META_PLATFORM_PATTERNS:
-            if token in seen:
-                continue
-            if pattern.search(bounded):
+        if bounded not in seen_fields:
+            seen_fields.add(bounded)
+            unique_bounded.append(bounded)
+    if not unique_bounded:
+        return hits
+    joined = "\n".join(unique_bounded)
+    for pattern in (_BLOCKED_PLATFORM_COMBINED_RE, _BARE_META_PLATFORM_COMBINED_RE):
+        for match in pattern.finditer(joined):
+            token = match.group(0).lower()
+            if token not in seen:
                 seen.add(token)
                 hits.append(token)
     return hits
@@ -590,8 +636,8 @@ def inspect_docs_and_kyc(
     signal exists.
     """
     parts = [p for p in (title, text) if p]
-    raw_joined = "\n".join(parts)[: _MAX_SCAN_CHARS * 2]
-    bounded_text = re.sub(r"[ \t\r\f\v]{2,}", " ", raw_joined)[:_MAX_SCAN_CHARS]
+    raw_joined = "\n".join(parts)
+    bounded_text = _collapse_whitespace(raw_joined)
     has_alnum = bool(re.search(r"[A-Za-zА-Яа-яЁё0-9]", bounded_text))
 
     blocked_category = ""
@@ -621,7 +667,9 @@ def inspect_docs_and_kyc(
         )
         prose_platform_hits = (
             _collect_matches(bounded_text, _PLATFORM_PROSE_RULES, allow_negation=True)
-            + _collect_matches(bounded_text, _BLOCKED_PLATFORM_PATTERNS, allow_negation=True)
+            + _collect_single_pattern_matches(
+                bounded_text, _BLOCKED_PLATFORM_COMBINED_RE, allow_negation=True
+            )
             if has_alnum
             else []
         )

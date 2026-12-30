@@ -1361,7 +1361,7 @@ def _post_generate_content_ipv4(
                 conn.sock.settimeout(remaining)
 
             resp = conn.getresponse()
-            raw_bytes = resp.read()
+            raw_bytes = resp.read(4 * 1024 * 1024)
             status = resp.status
             raw_body = raw_bytes.decode("utf-8", errors="replace")
 

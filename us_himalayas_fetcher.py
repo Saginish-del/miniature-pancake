@@ -26,14 +26,17 @@ logger = logging.getLogger(__name__)
 HIMALAYAS_API_URL: str = "https://himalayas.app/jobs/api"
 HIMALAYAS_SOURCE_KEY: str = "us_himalayas"
 DEFAULT_TIMEOUT_SEC: float = 15.0
-MAX_RESPONSE_BYTES: int = 8 * 1024 * 1024  # 8 MB
+MAX_RESPONSE_BYTES: int = 4 * 1024 * 1024  # 4 MB
 MAX_BODY_CHARS: int = 3500
 DEFAULT_USER_AGENT: str = "tg-scout-radar/2.0 (+https://himalayas.app/jobs/api)"
+
+_ALLOWED_URL_SCHEMES: frozenset[str] = frozenset({"http", "https"})
 
 _HTML_BLOCK_BREAK_RE = re.compile(r"<(?:br\s*/?|/p|/div|/li|/h[1-6]|/tr)>", re.IGNORECASE)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _MULTI_SPACE_RE = re.compile(r"[ \t]+")
 _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
+_WHITESPACE_RE = re.compile(r"\s+")
 
 _ELIGIBLE_LOCATION_RE = re.compile(
     r"\b(?:worldwide|global|anywhere|kazakhstan|asia|apac|central\s+asia|international)\b",
@@ -277,7 +280,7 @@ def parse_himalayas_payload(
             else:
                 tags.append("contract")
         for cat in categories:
-            norm_cat = re.sub(r"\s+", "_", cat.lower())
+            norm_cat = _WHITESPACE_RE.sub("_", cat.lower())
             if norm_cat and norm_cat not in tags:
                 tags.append(norm_cat)
 
@@ -348,6 +351,10 @@ class USHimalayasFetcher:
         self.cache = cache
 
     def _fetch_sync(self, url: str) -> tuple[dict[str, Any] | None, str]:
+        parsed_url = urllib.parse.urlsplit(url)
+        if parsed_url.scheme.lower() not in _ALLOWED_URL_SCHEMES or not parsed_url.netloc:
+            return None, f"Himalayas invalid URL scheme: {parsed_url.scheme!r}"
+
         headers: dict[str, str] = {
             "User-Agent": self.user_agent,
             "Accept": "application/json",

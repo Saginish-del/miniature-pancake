@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import json
 from typing import Any, Callable
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from budget_intelligence import BudgetInsight, format_budget_badge, parse_budget_insight
@@ -308,10 +309,14 @@ def _default_http_sender(
     headers: dict[str, str],
     timeout_sec: float,
 ) -> tuple[int, str]:
+    parsed = urllib.parse.urlsplit((url or "").strip())
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return 0, f"Unsupported alert URL scheme: {parsed.scheme!r}"
     req = urllib.request.Request(url=url, data=body, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
             code = int(getattr(resp, "status", resp.getcode()))
+            resp.read(1024 * 1024)
             return code, ""
     except urllib.error.HTTPError as exc:
         return int(exc.code), str(exc.reason or exc)

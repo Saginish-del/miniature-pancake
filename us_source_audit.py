@@ -22,15 +22,17 @@ class USSourceAuditRow:
     verdict: str
     error: str
 
-_DIRECT_CONTACT_RE = re.compile(r"(?:t\.me/|@[a-zA-Z0-9_]{4,32}|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})", re.IGNORECASE)
+_MAX_SCAN_CHARS = 3500
+_DIRECT_CONTACT_RE = re.compile(r"(?:t\.me/|@[a-zA-Z0-9_]{4,32}|[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,128}\.[a-zA-Z]{2,12})", re.IGNORECASE)
 _SCAM_RE = re.compile(r"\b(?:scam|fake|click\s+here|unauthorized|fraud|phishing|nigerian|too\s+good\s+to\s+be\s+true)\b", re.IGNORECASE)
 
 def _extract_fields(item: Any) -> dict[str, str]:
     getter = item.get if isinstance(item, dict) else lambda k, d: getattr(item, k, d)
+    url = str(getter("url", "") or "") or str(getter("msg_link", "") or "")
     return {
         "text": str(getter("text", "") or ""),
         "title": str(getter("title", "") or ""),
-        "url": str(getter("url", "") or ""),
+        "url": url,
         "contact": str(getter("contact", "") or ""),
     }
 
@@ -49,7 +51,7 @@ def audit_us_items_for_source(source_key: str, items: Sequence[Any], *, error: s
 
     for item in items:
         f = _extract_fields(item)
-        text = f"{f['title']} {f['text']}"
+        text = f"{f['title']} {f['text']}"[:_MAX_SCAN_CHARS]
 
         if _SCAM_RE.search(text):
             scam_rejected += 1
@@ -68,7 +70,7 @@ def audit_us_items_for_source(source_key: str, items: Sequence[Any], *, error: s
             avg = (rate.min_usd + rate.max_usd) / 2.0 if rate.min_usd and rate.max_usd else (rate.min_usd or rate.max_usd or 0.0)
             usd_sums.append(avg)
         
-        if _DIRECT_CONTACT_RE.search(f"{text} {f['contact']} {f['url']}"):
+        if _DIRECT_CONTACT_RE.search(f"{f['contact']} {f['url']} {text}"[:_MAX_SCAN_CHARS]):
             with_direct_contact += 1
 
     purity_pct = (allowed_count / fetched) * 100.0

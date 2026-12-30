@@ -58,10 +58,12 @@ class USPayoutStore:
     def __init__(self, db_path: str | Path = 'us_payouts.db') -> None:
         self.db_path = str(db_path)
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=10.0)
         self._conn.row_factory = sqlite3.Row
         with self._lock, self._conn:
-            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.execute("PRAGMA busy_timeout=5000;")
+            if self.db_path != ":memory:":
+                self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS deals (
@@ -86,6 +88,12 @@ class USPayoutStore:
                 );
                 """
             )
+
+    def __enter__(self) -> USPayoutStore:
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
 
     def close(self) -> None:
         with self._lock:

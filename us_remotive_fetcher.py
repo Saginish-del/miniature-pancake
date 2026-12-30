@@ -15,6 +15,24 @@ from contracts import ExternalItem, ExternalFetchResult, SOURCE_RSS
 logger = logging.getLogger(__name__)
 
 REMOTIVE_API_URL = "https://remotive.com/api/remote-jobs"
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024 + 1
+
+_EXCLUSIVE_COUNTRY_PATTERNS = (
+    re.compile(r"\buk only\b"),
+    re.compile(r"\bcanada only\b"),
+    re.compile(r"\bgermany only\b"),
+    re.compile(r"\busa only\b"),
+    re.compile(r"\bus only\b"),
+    re.compile(r"\bunited states only\b"),
+    re.compile(r"\buke only\b"),
+    re.compile(r"\bfrance only\b"),
+    re.compile(r"\baustralia only\b"),
+)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_WHITESPACE_RE = re.compile(r"\s+")
+_EMAIL_RE = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
+_TME_URL_RE = re.compile(r"https?://(?:t\.me|telegram\.me)/\w+")
+_HTTP_URL_RE = re.compile(r"https?://\S+")
 
 
 def is_location_worldwide_eligible(location: str) -> bool:
@@ -66,19 +84,8 @@ def is_location_worldwide_eligible(location: str) -> bool:
         if pos in loc_lower:
             return True
 
-    exclusive_country_patterns = [
-        r"\buk only\b",
-        r"\bcanada only\b",
-        r"\bgermany only\b",
-        r"\busa only\b",
-        r"\bus only\b",
-        r"\bunited states only\b",
-        r"\buke only\b",
-        r"\bfrance only\b",
-        r"\baustralia only\b",
-    ]
-    for pat in exclusive_country_patterns:
-        if re.search(pat, loc_lower):
+    for pat in _EXCLUSIVE_COUNTRY_PATTERNS:
+        if pat.search(loc_lower):
             if not any(w in loc_lower for w in ["worldwide", "anywhere", "global", "international", "remote"]):
                 return False
 
@@ -89,9 +96,9 @@ def strip_html_and_decode(text: str) -> str:
     """Strip HTML tags cleanly and decode HTML entities."""
     if not text:
         return ""
-    no_tags = re.sub(r"<[^>]+>", " ", str(text))
+    no_tags = _HTML_TAG_RE.sub(" ", str(text))
     decoded = html.unescape(no_tags)
-    cleaned = re.sub(r"\s+", " ", decoded).strip()
+    cleaned = _WHITESPACE_RE.sub(" ", decoded).strip()
     return cleaned
 
 
@@ -99,13 +106,13 @@ def extract_contact_from_text(text: str, default_url: str = "") -> str:
     """Extract direct contact (email or direct url/t.me) from description if present."""
     if not text:
         return default_url or "не указан"
-    email_match = re.search(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", text)
+    email_match = _EMAIL_RE.search(text)
     if email_match:
         return email_match.group(0)
-    tme_match = re.search(r"https?://(?:t\.me|telegram\.me)/\w+", text)
+    tme_match = _TME_URL_RE.search(text)
     if tme_match:
         return tme_match.group(0)
-    apply_url_match = re.search(r"https?://\S+", text)
+    apply_url_match = _HTTP_URL_RE.search(text)
     if apply_url_match:
         return apply_url_match.group(0)
     return default_url or "не указан"
@@ -320,15 +327,25 @@ class USRemotiveFetcher:
         max_age_hours: int,
         worldwide_only: bool,
     ) -> list[ExternalItem]:
+        parsed_url = urllib.parse.urlparse(url)
+        if parsed_url.scheme.lower() not in ("http", "https"):
+            raise ValueError(f"Unsupported URL scheme: {parsed_url.scheme!r}")
+
         req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            max_body_bytes = MAX_RESPONSE_BYTES - 1
             content_length = resp.headers.get("Content-Length")
-            if content_length and int(content_length) > 8 * 1024 * 1024:
-                raise ValueError("Remotive response too large (>8MB)")
+            if content_length:
+                try:
+                    if int(content_length) > max_body_bytes:
+                        raise ValueError("Remotive response too large (>4MB)")
+                except ValueError as exc:
+                    if "too large" in str(exc):
+                        raise
 
-            raw_data = resp.read(8 * 1024 * 1024 + 1)
-            if len(raw_data) > 8 * 1024 * 1024:
-                raise ValueError("Remotive response exceeded 8MB limit")
+            raw_data = resp.read(MAX_RESPONSE_BYTES)
+            if len(raw_data) >= MAX_RESPONSE_BYTES:
+                raise ValueError("Remotive response exceeded 4MB limit")
 
             data = json.loads(raw_data.decode("utf-8", errors="ignore"))
             return parse_remotive_payload(

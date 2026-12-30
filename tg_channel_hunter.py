@@ -18,6 +18,7 @@ import re
 import sys
 from typing import Iterable, Sequence
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 try:
@@ -43,6 +44,8 @@ __all__ = [
 _DEFAULT_MIN_DATE = "2026-10-01"
 _DEFAULT_TIMEOUT_SEC = 20.0
 _MAX_BODY_BYTES = 3 * 1024 * 1024
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024 + 1
+_MAX_CONCURRENCY = 5
 _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -436,6 +439,9 @@ def analyze_channel_html(
 
 def _fetch_channel_html_urllib(username: str, timeout: float) -> str:
     url = f"https://t.me/s/{username}"
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Unsupported URL scheme: {parsed.scheme!r}")
     req = Request(
         url,
         headers={
@@ -445,7 +451,7 @@ def _fetch_channel_html_urllib(username: str, timeout: float) -> str:
         },
     )
     try:
-        with urlopen(req, timeout=timeout) as resp:
+        with urlopen(req, timeout=timeout) as resp:  # nosec B310
             data = resp.read(_MAX_BODY_BYTES)
             return data.decode("utf-8", errors="replace")
     except (HTTPError, URLError, TimeoutError, OSError):
@@ -467,6 +473,9 @@ async def fetch_channel_html(
         return await asyncio.to_thread(_fetch_channel_html_urllib, norm_user, timeout)
 
     url = f"https://t.me/s/{norm_user}"
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Unsupported URL scheme: {parsed.scheme!r}")
     headers = {
         "User-Agent": _USER_AGENT,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -481,7 +490,11 @@ async def fetch_channel_html(
             ) as resp:
                 if int(getattr(resp, "status", 0)) != 200:
                     return ""
-                data = await resp.read()
+                content = getattr(resp, "content", None)
+                if content is not None and hasattr(content, "read"):
+                    data = await content.read(MAX_RESPONSE_BYTES)
+                else:
+                    data = await resp.read(MAX_RESPONSE_BYTES)
                 if len(data) > _MAX_BODY_BYTES:
                     data = data[:_MAX_BODY_BYTES]
                 return data.decode("utf-8", errors="replace")
@@ -539,17 +552,20 @@ async def _audit_channels_async(
     if not unique_channels:
         return []
 
+    sem = asyncio.Semaphore(_MAX_CONCURRENCY)
+
+    async def _bounded_fetch(
+        ch: str, session: "aiohttp.ClientSession | None" = None  # type: ignore[name-defined]
+    ) -> str:
+        async with sem:
+            return await fetch_channel_html(ch, timeout=timeout, session=session)
+
     if aiohttp is not None:
         async with aiohttp.ClientSession() as session:
-            tasks = [
-                fetch_channel_html(ch, timeout=timeout, session=session)
-                for ch in unique_channels
-            ]
+            tasks = [_bounded_fetch(ch, session=session) for ch in unique_channels]
             html_pages = await asyncio.gather(*tasks)
     else:
-        html_pages = [
-            await fetch_channel_html(ch, timeout=timeout) for ch in unique_channels
-        ]
+        html_pages = [await _bounded_fetch(ch) for ch in unique_channels]
 
     return [
         analyze_channel_html(ch, page_html, min_date=min_date)

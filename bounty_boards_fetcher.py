@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 REMOTEOK_API_URL: str = "https://remoteok.com/api?tag=dev"
 REMOTIVE_API_URL: str = "https://remotive.com/api/remote-jobs?category=software-dev&limit=25"
-MAX_RESPONSE_BYTES: int = 4 * 1024 * 1024
+MAX_RESPONSE_BYTES: int = 6 * 1024 * 1024 + 1
 DEFAULT_REQUEST_TIMEOUT_SEC: float = 20.0
 DEFAULT_USER_AGENT: str = "tg-scout-radar/2.0 (+https://github.com/tg-scout)"
 
@@ -60,6 +60,10 @@ _REMOTEOK_TARGET_RE = re.compile(
     r")\b",
     re.IGNORECASE,
 )
+_FREELANCE_OR_CONTRACT_RE = re.compile(
+    r"\b(?:freelance|freelancer|contract|contractor|bounty|bounties)\b",
+    re.IGNORECASE,
+)
 _CONTRACT_OR_CRYPTO_RE = re.compile(
     r"\b(?:"
     r"freelance|freelancer|contract|contractor|bounty|bounties|"
@@ -83,6 +87,8 @@ def is_json_board_url(url: str) -> bool:
     if not raw:
         return False
     parsed = urllib.parse.urlsplit(raw)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
     host = (parsed.hostname or "").lower().removeprefix("www.")
     path = (parsed.path or "").rstrip("/").lower()
     if host == "remoteok.com" and path == "/api":
@@ -279,7 +285,7 @@ def parse_remotive_json(payload: Any, *, limit: int = 25) -> list[ExternalItem]:
 
         combined = " ".join(part for part in (title, job_type, location, " ".join(tags), body) if part)
         is_freelance_or_contract = job_type in {"freelance", "contract", "contractor"} or bool(
-            re.search(r"\b(?:freelance|freelancer|contract|contractor|bounty|bounties)\b", combined, re.IGNORECASE)
+            _FREELANCE_OR_CONTRACT_RE.search(combined)
         )
         is_crypto_or_web3 = bool(_CRYPTO_HINT_RE.search(combined))
         is_worldwide = bool(_WORLDWIDE_RE.search(location))
@@ -437,6 +443,10 @@ class JsonBoardFetcher:
 
         Returns (payload, not_modified, error_message).
         """
+        parsed_url = urllib.parse.urlsplit((url or "").strip())
+        if parsed_url.scheme.lower() not in {"http", "https"} or not parsed_url.netloc:
+            return None, False, f"Invalid URL scheme (expected http:// or https://): {url}"
+
         client = await self._get_session(session)
         headers: dict[str, str] = {
             "Accept": "application/json",

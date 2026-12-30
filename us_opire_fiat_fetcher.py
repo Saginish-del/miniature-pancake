@@ -23,6 +23,7 @@ OPIRE_API_URL: str = "https://api.opire.dev/rewards"
 OPIRE_SOURCE_KEY: str = "us_opire_usd"
 DEFAULT_TIMEOUT_SEC: float = 20.0
 DEFAULT_USER_AGENT: str = "tg-scout-radar/2.0 (+https://api.opire.dev/rewards)"
+MAX_RESPONSE_BYTES: int = 4 * 1024 * 1024 + 1
 
 _CRYPTO_RE = re.compile(
     r"(?:"
@@ -34,6 +35,14 @@ _CRYPTO_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
+
+
+def _validate_api_url(url: str) -> str:
+    """Ensure the API URL uses strictly http:// or https:// with a host."""
+    parsed = urllib.parse.urlsplit(str(url or "").strip())
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(f"Unsupported URL scheme or missing host: {url!r}")
+    return urllib.parse.urlunsplit(parsed)
 
 
 def _format_usd_fixed(amount_usd: float) -> str:
@@ -212,8 +221,9 @@ class USOpireFiatFetcher:
         self.user_agent = user_agent
 
     def _fetch_json_sync(self) -> Any:
+        validated_url = _validate_api_url(self.api_url)
         req = urllib.request.Request(
-            self.api_url,
+            validated_url,
             headers={
                 "User-Agent": self.user_agent,
                 "Accept": "application/json",
@@ -222,7 +232,12 @@ class USOpireFiatFetcher:
         )
         with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
             charset = resp.headers.get_content_charset() or "utf-8"
-            payload = resp.read().decode(charset, errors="replace")
+            raw_bytes = resp.read(MAX_RESPONSE_BYTES)
+            if len(raw_bytes) >= MAX_RESPONSE_BYTES:
+                raise ValueError(
+                    f"Opire API response exceeded maximum size of {MAX_RESPONSE_BYTES - 1} bytes"
+                )
+            payload = raw_bytes.decode(charset, errors="replace")
         return json.loads(payload)
 
     async def fetch(

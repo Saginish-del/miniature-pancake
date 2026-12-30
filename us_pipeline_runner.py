@@ -798,11 +798,16 @@ def _export_html(report: USScanReport, path: Path) -> None:
         rail = _extract_rail(m.evaluation, m.outreach)
         tz_badge = _extract_kz_badge(m.evaluation)
         swarm_badge = getattr(m.swarm_fit, "badge", "") if m.swarm_fit is not None else ""
+        safe_url = (m.item.url or "").strip()
+        if safe_url.lower().startswith(("http://", "https://")):
+            title_cell = f"<a href='{html_escape(safe_url)}' rel='noopener noreferrer'>{html_escape(m.item.title)}</a>"
+        else:
+            title_cell = html_escape(m.item.title)
         rows_html.append(
             "<tr>"
             f"<td>{idx}</td>"
             f"<td>{_extract_score(m.evaluation)}</td>"
-            f"<td><a href='{html_escape(m.item.url)}'>{html_escape(m.item.title)}</a>"
+            f"<td>{title_cell}"
             f"{(' <small>' + html_escape(swarm_badge) + '</small>') if swarm_badge else ''}</td>"
             f"<td>{html_escape(m.lead.source_key)}</td>"
             f"<td>{html_escape(m.lead.budget)} (net {html_escape(net_str)})</td>"

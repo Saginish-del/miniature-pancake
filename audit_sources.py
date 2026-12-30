@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
 import sys
+from urllib.parse import urlparse
 
 from contracts import (
     BotConfig,
@@ -34,6 +35,8 @@ DEFAULT_AUDIT_SOURCES: tuple[SourceType, ...] = (
     SOURCE_RSS,
 )
 ALLOWED_AUDIT_SOURCES: frozenset[str] = frozenset((*DEFAULT_AUDIT_SOURCES, SOURCE_REDDIT))
+AUDIT_FETCH_TIMEOUT_SECONDS: float = 120.0
+ALLOWED_URL_SCHEMES: frozenset[str] = frozenset({"http", "https"})
 
 
 @dataclass(slots=True)
@@ -52,6 +55,17 @@ class SourceAuditRow:
     @property
     def sort_key(self) -> tuple[int, int, int]:
         return (self.clean_candidates, self.crypto_or_kzt_hits, self.health_score)
+
+
+def _is_valid_target_url(source_type: str, target: str) -> bool:
+    """Validate that URL targets use only http:// or https:// schemes."""
+    stripped = target.strip()
+    if not stripped:
+        return False
+    if source_type == SOURCE_RSS or "://" in stripped:
+        parsed = urlparse(stripped)
+        return parsed.scheme.lower() in ALLOWED_URL_SCHEMES and bool(parsed.netloc)
+    return True
 
 
 def _parse_sources_arg(raw: str) -> list[SourceType]:
@@ -105,23 +119,31 @@ def _passes_prefilter(text: str) -> bool:
 
 
 def _evaluate_result(result: ExternalFetchResult) -> SourceAuditRow:
-    fetched = len(result.items)
+    items = result.items or ()
+    fetched = len(items)
     legal_blocked = 0
     clean_candidates = 0
     crypto_or_kzt_hits = 0
+    error = str(result.error or "")
 
-    for item in result.items:
-        text = (item.text or "").strip()
-        requires_legal, _ = detect_legal_docs_requirement(text)
-        if requires_legal:
-            legal_blocked += 1
-            continue
-        if _passes_prefilter(text):
-            clean_candidates += 1
-            if item.is_crypto_hint or is_crypto_or_kzt_payable(text, source_key=item.source_key):
-                crypto_or_kzt_hits += 1
+    try:
+        for item in items:
+            text = (item.text or "").strip()
+            requires_legal, _ = detect_legal_docs_requirement(text)
+            if requires_legal:
+                legal_blocked += 1
+                continue
+            if _passes_prefilter(text):
+                clean_candidates += 1
+                if item.is_crypto_hint or is_crypto_or_kzt_payable(
+                    text, source_key=item.source_key
+                ):
+                    crypto_or_kzt_hits += 1
+    except Exception as exc:
+        if not error:
+            error = f"{type(exc).__name__}: {exc}"
 
-    error_streak = 1 if result.error else 0
+    error_streak = 1 if error else 0
     score = compute_health_score(fetched, clean_candidates, legal_blocked, error_streak)
     return SourceAuditRow(
         source_type=result.source_type,
@@ -131,12 +153,18 @@ def _evaluate_result(result: ExternalFetchResult) -> SourceAuditRow:
         clean_candidates=clean_candidates,
         crypto_or_kzt_hits=crypto_or_kzt_hits,
         health_score=score,
-        error=result.error or "",
+        error=error,
     )
 
 
 def _truncate(val: str, width: int) -> str:
-    return val if len(val) <= width else val[: width - 1] + "…"
+    if width <= 0:
+        return ""
+    if len(val) <= width:
+        return val
+    if width == 1:
+        return val[:1]
+    return val[: width - 1] + "…"
 
 
 def _render_table(rows: Sequence[SourceAuditRow]) -> str:
@@ -163,8 +191,14 @@ def _find_disable_recommendations(rows: Sequence[SourceAuditRow]) -> list[str]:
             recs.append(f"- {r.source_type}:{r.target} -> error ({_truncate(r.error, 72)})")
         elif r.fetched_count == 0:
             recs.append(f"- {r.source_type}:{r.target} -> dead/empty (0 items fetched)")
-        elif r.legal_docs_blocked > 0 and r.clean_candidates == 0 and r.legal_docs_blocked == r.fetched_count:
-            recs.append(f"- {r.source_type}:{r.target} -> 100% HR/legal-docs spam ({r.legal_docs_blocked}/{r.fetched_count})")
+        elif (
+            r.legal_docs_blocked > 0
+            and r.clean_candidates == 0
+            and r.legal_docs_blocked == r.fetched_count
+        ):
+            recs.append(
+                f"- {r.source_type}:{r.target} -> 100% HR/legal-docs spam ({r.legal_docs_blocked}/{r.fetched_count})"
+            )
     return recs
 
 
@@ -175,9 +209,50 @@ async def run_audit(source_types: Sequence[SourceType], json_out: Path | None) -
         print("No active sources found for the selected source types.", file=sys.stderr)
         return 1
 
-    fetcher = ExternalRadarFetcher(config, max_concurrency=8)
-    results = await fetcher.fetch_sources(sources)
-    rows = sorted((_evaluate_result(res) for res in results), key=lambda r: r.sort_key, reverse=True)
+    valid_sources: list[ExternalSource] = []
+    rows: list[SourceAuditRow] = []
+    for src in sources:
+        if _is_valid_target_url(src.source_type, src.target):
+            valid_sources.append(src)
+        else:
+            rows.append(
+                SourceAuditRow(
+                    source_type=src.source_type,
+                    target=src.target,
+                    error="Invalid URL scheme (only http/https allowed)",
+                )
+            )
+
+    if valid_sources:
+        fetcher = ExternalRadarFetcher(config, max_concurrency=8)
+        try:
+            results = await asyncio.wait_for(
+                fetcher.fetch_sources(valid_sources),
+                timeout=AUDIT_FETCH_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            for src in valid_sources:
+                rows.append(
+                    SourceAuditRow(
+                        source_type=src.source_type,
+                        target=src.target,
+                        error=f"Fetch timed out after {AUDIT_FETCH_TIMEOUT_SECONDS:.0f}s",
+                    )
+                )
+        else:
+            for res in results:
+                try:
+                    rows.append(_evaluate_result(res))
+                except Exception as exc:
+                    rows.append(
+                        SourceAuditRow(
+                            source_type=getattr(res, "source_type", "unknown"),
+                            target=getattr(res, "target", "unknown"),
+                            error=f"{type(exc).__name__}: {exc}",
+                        )
+                    )
+
+    rows.sort(key=lambda r: r.sort_key, reverse=True)
 
     print(_render_table(rows))
     recs = _find_disable_recommendations(rows)
@@ -190,7 +265,8 @@ async def run_audit(source_types: Sequence[SourceType], json_out: Path | None) -
             "sources": [asdict(r) for r in rows],
             "disable_recommendations": recs,
         }
-        json_out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        with json_out.open("w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
         print(f"\nSaved JSON audit report to {json_out}")
     return 0
 

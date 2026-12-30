@@ -1183,7 +1183,7 @@ def generate_draft_reply(
         if resp.status != 200:
             return build_fallback_draft_reply(lead)
 
-        raw_bytes = resp.read()
+        raw_bytes = resp.read(4 * 1024 * 1024)
         payload = json.loads(raw_bytes.decode("utf-8"))
         reply_text = _extract_gemini_text(payload)
         if not reply_text:

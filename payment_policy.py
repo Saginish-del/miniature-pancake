@@ -28,6 +28,41 @@ __all__ = [
 ]
 
 # ---------------------------------------------------------------------------
+# 0. Anti-ReDoS text normalization helpers
+# ---------------------------------------------------------------------------
+
+_MAX_SCAN_INPUT = 12000
+_MAX_POLICY_SCAN_CHARS = 4500
+_ALNUM_RE = re.compile(r"[A-Za-zА-Яа-яЁё0-9]")
+
+
+def _normalize_text(text: str) -> str:
+    """Collapse repeated whitespace and cap scanned window to prevent ReDoS."""
+    if not text:
+        return ""
+    return " ".join(text[:_MAX_SCAN_INPUT].split())[:_MAX_POLICY_SCAN_CHARS]
+
+
+def _normalize_lines(text: str) -> str:
+    """Collapse horizontal whitespace and blank lines while preserving clause breaks."""
+    if not text:
+        return ""
+    chunk = text[:_MAX_SCAN_INPUT]
+    if "\n" not in chunk and "\r" not in chunk:
+        return " ".join(chunk.split())[:_MAX_POLICY_SCAN_CHARS]
+    lines: list[str] = []
+    total = 0
+    for line in chunk.splitlines():
+        if line and not line.isspace():
+            norm = " ".join(line.split())
+            lines.append(norm)
+            total += len(norm) + 1
+            if total >= _MAX_POLICY_SCAN_CHARS:
+                break
+    return "\n".join(lines)[:_MAX_POLICY_SCAN_CHARS]
+
+
+# ---------------------------------------------------------------------------
 # 1. Legal entity / paperwork / contract / KYC detection
 # ---------------------------------------------------------------------------
 
@@ -41,9 +76,9 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             rf"{_W_START}(?:"
             r"ип|тоо|ооо|оао|зао|пао|фоп|флп"
-            r"|юр\.?\s*лиц[оауе]?|юридическ(?:ое|ого|ому|им|ом)\s+лиц[оауе]?"
+            r"|юр\.?\s{0,3}лиц[оауе]?|юридическ(?:ое|ого|ому|им|ом)\s{1,2}лиц[оауе]?"
             r"|бин"
-            r"|реквизиты\s+(?:ип|тоо|ооо|компании)"
+            r"|реквизиты\s{1,2}(?:ип|тоо|ооо|компании)"
             rf"){_W_END}",
             re.IGNORECASE,
         ),
@@ -54,10 +89,10 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             rf"{_W_START}(?:"
             r"самозанят(?:ый|ая|ое|ые|ого|ой|ому|ым|ых|ость|ости|остью)"
-            r"|статус\s+сз|оформлени[ея]\s+сз"
-            r"|плательщик\s+нпд|по\s+нпд"
-            r"|мой\s+налог|чек\s+(?:из|через)\s+мой\s+налог"
-            r"|налоговый\s+режим|усн|енпф|осмс"
+            r"|статус\s{1,2}сз|оформлени[ея]\s{1,2}сз"
+            r"|плательщик\s{1,2}нпд|по\s{1,2}нпд"
+            r"|мой\s{1,2}налог|чек\s{1,2}(?:из|через)\s{1,2}мой\s{1,2}налог"
+            r"|налоговый\s{1,2}режим|усн|енпф|осмс"
             rf"){_W_END}",
             re.IGNORECASE,
         ),
@@ -68,18 +103,18 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             rf"{_W_START}(?:"
             r"эсф|авр|эавр|снт|упд|эдо"
-            r"|акт(?:ы|ов)?\s+выполненных\s+работ"
-            r"|акт(?:ы)?\s+сдачи"
-            r"|закрывающ(?:ие|их|ими)\s+документ(?:ы|ов|ами)"
+            r"|акт(?:ы|ов)?\s{1,2}выполненных\s{1,2}работ"
+            r"|акт(?:ы)?\s{1,2}сдачи"
+            r"|закрывающ(?:ие|их|ими)\s{1,2}документ(?:ы|ов|ами)"
             r"|закрывашк(?:и|ах|ами|ек)"
             r"|сч[её]т-фактур[ауые]?"
-            r"|выставить\s+сч[её]т"
-            r"|сч[её]т\s+на\s+оплату"
-            r"|безнал(?:ом|а|у|е|ичн(?:ый|ого|ому|ым|ом)\s+расч[её]т)?"
-            r"|на\s+р\s*/\s*с"
-            r"|на\s+р\.\s*с\."
-            r"|расч[её]тн(?:ый|ого|ому|ым|ом)\s+сч[её]т[ауе]?"
-            r"|с\s+ндс|без\s+ндс\s+на\s+р\s*/\s*с"
+            r"|выставить\s{1,2}сч[её]т"
+            r"|сч[её]т\s{1,2}на\s{1,2}оплату"
+            r"|безнал(?:ом|а|у|е|ичн(?:ый|ого|ому|ым|ом)\s{1,2}расч[её]т)?"
+            r"|на\s{1,2}р\s{0,2}/\s{0,2}с"
+            r"|на\s{1,2}р\.\s{0,2}с\."
+            r"|расч[её]тн(?:ый|ого|ому|ым|ом)\s{1,2}сч[её]т[ауе]?"
+            r"|с\s{1,2}ндс|без\s{1,2}ндс\s{1,2}на\s{1,2}р\s{0,2}/\s{0,2}с"
             r"|контур\.диадок|диадок|сбис"
             rf"){_W_END}",
             re.IGNORECASE,
@@ -90,7 +125,7 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "tender_procurement",
         re.compile(
             rf"{_W_START}(?:"
-            r"44-фз|223-фз|госзакупк[иа]|самрук-казын[аы]|тендерн(?:ая|ой|ую)\s+площадк[аеу]"
+            r"44-фз|223-фз|госзакупк[иа]|самрук-казын[аы]|тендерн(?:ая|ой|ую)\s{1,2}площадк[аеу]"
             rf"){_W_END}",
             re.IGNORECASE,
         ),
@@ -100,13 +135,13 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "contract_required",
         re.compile(
             rf"{_W_START}(?:"
-            r"по\s+договору"
-            r"|договор[ауом]?\s+гпх|гпх"
-            r"|договор[ауом]?\s+подряда"
-            r"|договор[ауом]?\s+оказания\s+услуг"
-            r"|официальн(?:ый|ого|ому|ым)\s+договор[ауе]?"
-            r"|подписани[ея]\s+договора"
-            r"|заключени[ея]\s+договора"
+            r"по\s{1,2}договору"
+            r"|договор[ауом]?\s{1,2}гпх|гпх"
+            r"|договор[ауом]?\s{1,2}подряда"
+            r"|договор[ауом]?\s{1,2}оказания\s{1,2}услуг"
+            r"|официальн(?:ый|ого|ому|ым)\s{1,2}договор[ауе]?"
+            r"|подписани[ея]\s{1,2}договора"
+            r"|заключени[ея]\s{1,2}договора"
             rf"){_W_END}",
             re.IGNORECASE,
         ),
@@ -116,13 +151,13 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "employment_required",
         re.compile(
             rf"{_W_START}(?:"
-            r"оформлени[ея]\s+по\s+тк"
-            r"|тк\s+рф|тк\s+рк"
-            r"|трудов(?:ой|ого|ому|ым)\s+договор[ауе]?"
-            r"|трудов(?:ая|ую|ой)\s+книжк[ауе]"
-            r"|официальн(?:ое|ого)\s+трудоустройств[оа]"
-            r"|в\s+штат"
-            r"|бел(?:ая|ую|ой)\s+(?:зарплат[ау]|зп)"
+            r"оформлени[ея]\s{1,2}по\s{1,2}тк"
+            r"|тк\s{1,2}рф|тк\s{1,2}рк"
+            r"|трудов(?:ой|ого|ому|ым)\s{1,2}договор[ауе]?"
+            r"|трудов(?:ая|ую|ой)\s{1,2}книжк[ауе]"
+            r"|официальн(?:ое|ого)\s{1,2}трудоустройств[оа]"
+            r"|в\s{1,2}штат"
+            r"|бел(?:ая|ую|ой)\s{1,2}(?:зарплат[ау]|зп)"
             rf"){_W_END}",
             re.IGNORECASE,
         ),
@@ -132,9 +167,9 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "platform_kyc_wall",
         re.compile(
             rf"{_W_START}(?:"
-            r"сбр|безопасн(?:ая|ой|ую)\s+сделк[аиеуой]"
-            r"|через\s+(?:сейф|сбр|kwork|кворк|fl\.ru|фл\.ру|freelancehunt|upwork|апворк|fiverr|deel|solar\s*staff|солар\s*стафф|easystaff|консоль\.?про)"
-            r"|выплат[аы]\s+через\s+(?:deel|solar\s*staff|easystaff|консоль\.?про|jump\.finance)"
+            r"сбр|безопасн(?:ая|ой|ую)\s{1,2}сделк[аиеуой]"
+            r"|через\s{1,2}(?:сейф|сбр|kwork|кворк|fl\.ru|фл\.ру|freelancehunt|upwork|апворк|fiverr|deel|solar\s{0,2}staff|солар\s{0,2}стафф|easystaff|консоль\.?про)"
+            r"|выплат[аы]\s{1,2}через\s{1,2}(?:deel|solar\s{0,2}staff|easystaff|консоль\.?про|jump\.finance)"
             rf"){_W_END}",
             re.IGNORECASE,
         ),
@@ -144,9 +179,9 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "passport_id_required",
         re.compile(
             rf"{_W_START}(?:"
-            r"скан\s+паспорт[ауе]?|паспортн(?:ые|ых)\s+данн(?:ые|ых)"
-            r"|удостоверени[ея]\s+личности|фото\s+(?:паспорт[ау]|удостоверени[яе])"
-            r"|проверк[аиу]\s+сб|служб[аыуе]\s+безопасности|справк[аиу]\s+о\s+несудимости"
+            r"скан\s{1,2}паспорт[ауе]?|паспортн(?:ые|ых)\s{1,2}данн(?:ые|ых)"
+            r"|удостоверени[ея]\s{1,2}личности|фото\s{1,2}(?:паспорт[ау]|удостоверени[яе])"
+            r"|проверк[аиу]\s{1,2}сб|служб[аыуе]\s{1,2}безопасности|справк[аиу]\s{1,2}о\s{1,2}несудимости"
             rf"){_W_END}",
             re.IGNORECASE,
         ),
@@ -157,8 +192,8 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(?:"
             r"w-?2|1099|w-?8ben|w-?9"
-            r"|tax\s+form|tax\s+invoice|formal\s+invoice|corporate\s+invoice"
-            r"|company\s+invoice|vat\s+invoice|sepa\s+invoice"
+            r"|tax\s{1,2}form|tax\s{1,2}invoice|formal\s{1,2}invoice|corporate\s{1,2}invoice"
+            r"|company\s{1,2}invoice|vat\s{1,2}invoice|sepa\s{1,2}invoice"
             r")\b",
             re.IGNORECASE,
         ),
@@ -168,10 +203,10 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "en_legal_entity_or_contract",
         re.compile(
             r"\b(?:"
-            r"llc\s+required|legal\s+entity|registered\s+company|incorporated"
-            r"|b2b\s+contract|formal\s+contract"
-            r"|us\s+citizens?\s+only|us\s+residents?\s+only"
-            r"|work\s+authorization|payroll|bank\s+wire\s+only|ach\s+only"
+            r"llc\s{1,2}required|legal\s{1,2}entity|registered\s{1,2}company|incorporated"
+            r"|b2b\s{1,2}contract|formal\s{1,2}contract"
+            r"|us\s{1,2}citizens?\s{1,2}only|us\s{1,2}residents?\s{1,2}only"
+            r"|work\s{1,2}authorization|payroll|bank\s{1,2}wire\s{1,2}only|ach\s{1,2}only"
             r")\b",
             re.IGNORECASE,
         ),
@@ -186,7 +221,7 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "kyc_required",
         re.compile(
             r"\b(?:"
-            r"kyc\s+required|kyc\s+verification|id\s+verification|passport\s+verification"
+            r"kyc\s{1,2}required|kyc\s{1,2}verification|id\s{1,2}verification|passport\s{1,2}verification"
             r")\b",
             re.IGNORECASE,
         ),
@@ -196,17 +231,17 @@ _LEGAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 # Linear, ReDoS-safe negation patterns checked around each match (44 chars before, 28 chars after).
 _CLAUSE_BREAK_RE = re.compile(r"[.;!?\n\r()]")
 _POSITIVE_OVERRIDE_RE = re.compile(
-    rf"(?:,|;)\s*(?:но|однако|при\s+этом|but|however)?\s*(?:нуж(?:ен|на|но|ны)|требу(?:ется|ются)|обязател(?:ен|ьна|ьно|ьны)|только|need|require|must)",
+    r"(?:,|;)\s{0,4}(?:но|однако|при\s{1,2}этом|but|however)?\s{0,4}(?:нуж(?:ен|на|но|ны)|требу(?:ется|ются)|обязател(?:ен|ьна|ьно|ьны)|только|need|require|must)",
     re.IGNORECASE,
 )
 
 _NEGATION_BEFORE_RE = re.compile(
     rf"{_W_START}(?:"
     r"без"
-    r"|не\s+(?:нужн[оы]|нужен|нужна|требуется|требуются|обязател[еьн][ноы]?|обязателен|обязательна|через)"
-    r"|не(?=\s*$)"
+    r"|не\s{1,2}(?:нужн[оы]|нужен|нужна|требуется|требуются|обязател[еьн][ноы]?|обязателен|обязательна|через)"
+    r"|не(?=\s{0,4}$)"
     r"|without"
-    r"|no\s+(?:need\s+for|formal)"
+    r"|no\s{1,2}(?:need\s{1,2}for|formal)"
     r"|no"
     rf"){_W_END}",
     re.IGNORECASE,
@@ -214,25 +249,23 @@ _NEGATION_BEFORE_RE = re.compile(
 
 _NEGATION_AFTER_RE = re.compile(
     r"^\s{0,4}(?:[,-]?\s{0,4})?(?:"
-    r"не\s+нуж(?:ен|на|но|ны)"
-    r"|не\s+требу(?:ется|ются)"
-    r"|не\s+обязател(?:ен|ьна|ьно|ьны)"
-    r"|not\s+(?:required|needed|necessary)"
+    r"не\s{1,2}нуж(?:ен|на|но|ны)"
+    r"|не\s{1,2}требу(?:ется|ются)"
+    r"|не\s{1,2}обязател(?:ен|ьна|ьно|ьны)"
+    r"|not\s{1,2}(?:required|needed|necessary)"
     rf"){_W_END}",
     re.IGNORECASE,
 )
 
 _EXPLICIT_NEGATION_PHRASES_RE = re.compile(
     rf"{_W_START}(?:"
-    r"без\s+(?:ип|тоо|ооо|самозанятости|сз|договора|договоров|документов|доков|бюрократии|оформления|kyc|верификации|эсф|авр|сбр|сейфа|паспорта)"
-    r"|(?:ип|тоо|ооо|договор|документы|сбр|паспорт)\s+не\s+(?:нужен|нужно|нужны|требуется|требуются)"
-    r"|no\s+(?:kyc|contract|legal\s+entity|paperwork|invoice|tax\s+form)"
-    r"|without\s+(?:kyc|contract|paperwork|verification)"
+    r"без\s{1,2}(?:ип|тоо|ооо|самозанятости|сз|договора|договоров|документов|доков|бюрократии|оформления|kyc|верификации|эсф|авр|сбр|сейфа|паспорта)"
+    r"|(?:ип|тоо|ооо|договор|документы|сбр|паспорт)\s{1,2}не\s{1,2}(?:нужен|нужно|нужны|требуется|требуются)"
+    r"|no\s{1,2}(?:kyc|contract|legal\s{1,2}entity|paperwork|invoice|tax\s{1,2}form)"
+    r"|without\s{1,2}(?:kyc|contract|paperwork|verification)"
     rf"){_W_END}",
     re.IGNORECASE,
 )
-
-_MAX_POLICY_SCAN_CHARS = 6000
 
 
 def _is_match_negated(text: str, start: int, end: int) -> bool:
@@ -269,8 +302,8 @@ def detect_legal_docs_requirement(text: str) -> tuple[bool, str]:
     if not text:
         return False, ""
 
-    bounded = re.sub(r"[ \t\r\f\v]{2,}", " ", text[: _MAX_POLICY_SCAN_CHARS * 2])[:_MAX_POLICY_SCAN_CHARS]
-    if not re.search(r"[A-Za-zА-Яа-яЁё0-9]", bounded):
+    bounded = _normalize_lines(text)
+    if not bounded or not _ALNUM_RE.search(bounded):
         return False, ""
 
     for reason_code, pattern in _LEGAL_RULES:
@@ -329,19 +362,19 @@ _KZT_CURRENCY_RE = re.compile(
     re.IGNORECASE,
 )
 _KZT_AMOUNT_TG_RE = re.compile(
-    rf"\d\s*(?:к|k|тыс\.?)?\s*тг{_W_END}",
+    rf"\d\s{{0,3}}(?:к|k|тыс\.?)?\s{{0,3}}тг{_W_END}",
     re.IGNORECASE,
 )
 _KZT_PAYMENT_IN_TG_RE = re.compile(
-    rf"{_W_START}(?:оплата|бюджет)\s+в\s+тг{_W_END}(?!\s*@)",
+    rf"{_W_START}(?:оплата|бюджет)\s{{1,2}}в\s{{1,2}}тг{_W_END}(?!\s{{0,3}}@)",
     re.IGNORECASE,
 )
 
 _KZ_BANK_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("kaspi", re.compile(rf"{_W_START}(?:kaspi(?:\s+gold)?|каспи(?:\s+голд)?){_W_END}", re.IGNORECASE)),
+    ("kaspi", re.compile(rf"{_W_START}(?:kaspi(?:\s{{1,2}}gold)?|каспи(?:\s{{1,2}}голд)?){_W_END}", re.IGNORECASE)),
     ("halyk", re.compile(rf"{_W_START}(?:halyk|халык){_W_END}", re.IGNORECASE)),
-    ("freedom", re.compile(rf"{_W_START}(?:freedom\s+bank|фридом\s+банк){_W_END}", re.IGNORECASE)),
-    ("forte", re.compile(rf"{_W_START}(?:forte\s+bank|форте\s+банк){_W_END}", re.IGNORECASE)),
+    ("freedom", re.compile(rf"{_W_START}(?:freedom\s{{1,2}}bank|фридом\s{{1,2}}банк){_W_END}", re.IGNORECASE)),
+    ("forte", re.compile(rf"{_W_START}(?:forte\s{{1,2}}bank|форте\s{{1,2}}банк){_W_END}", re.IGNORECASE)),
     ("jusan", re.compile(rf"{_W_START}(?:jusan|жусан){_W_END}", re.IGNORECASE)),
     ("bereke", re.compile(rf"{_W_START}(?:bereke|береке){_W_END}", re.IGNORECASE)),
     ("bcc", re.compile(rf"{_W_START}(?:bcc|центркредит){_W_END}", re.IGNORECASE)),
@@ -354,20 +387,21 @@ def detect_kzt_payment_extended(text: str) -> tuple[bool, list[str]]:
     Returns ``(is_kzt, methods)`` where methods are canonical strings from:
     ``kzt``, ``kaspi``, ``halyk``, ``freedom``, ``forte``, ``jusan``, ``bcc``.
     """
-    if not text:
+    norm = _normalize_text(text)
+    if not norm:
         return False, []
 
     methods: list[str] = []
 
     if (
-        _KZT_CURRENCY_RE.search(text)
-        or _KZT_AMOUNT_TG_RE.search(text)
-        or _KZT_PAYMENT_IN_TG_RE.search(text)
+        _KZT_CURRENCY_RE.search(norm)
+        or _KZT_AMOUNT_TG_RE.search(norm)
+        or _KZT_PAYMENT_IN_TG_RE.search(norm)
     ):
         methods.append("kzt")
 
     for canonical, pattern in _KZ_BANK_RULES:
-        if pattern.search(text) and canonical not in methods:
+        if pattern.search(norm) and canonical not in methods:
             methods.append(canonical)
 
     return bool(methods), methods
@@ -392,36 +426,36 @@ _CRYPTO_SIMPLE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("usdt", re.compile(rf"{_W_START}(?:usdt|tether){_W_END}", re.IGNORECASE)),
     ("usdc", re.compile(rf"{_W_START}usdc{_W_END}", re.IGNORECASE)),
     ("usdg", re.compile(rf"{_W_START}usdg{_W_END}", re.IGNORECASE)),
-    ("btc", re.compile(rf"{_W_START}(?:btc|bitcoin|биткоин\w*|биток){_W_END}", re.IGNORECASE)),
-    ("eth", re.compile(rf"{_W_START}(?:eth|ethereum|эфириум\w*|эфиром){_W_END}", re.IGNORECASE)),
+    ("btc", re.compile(rf"{_W_START}(?:btc|bitcoin|биткоин\w{{0,6}}|биток){_W_END}", re.IGNORECASE)),
+    ("eth", re.compile(rf"{_W_START}(?:eth|ethereum|эфириум\w{{0,6}}|эфиром){_W_END}", re.IGNORECASE)),
     ("trx", re.compile(rf"{_W_START}(?:trx|tron){_W_END}", re.IGNORECASE)),
     ("ltc", re.compile(rf"{_W_START}(?:ltc|litecoin){_W_END}", re.IGNORECASE)),
     ("xmr", re.compile(rf"{_W_START}(?:xmr|monero){_W_END}", re.IGNORECASE)),
     ("bnb", re.compile(rf"{_W_START}bnb{_W_END}", re.IGNORECASE)),
     ("matic", re.compile(rf"{_W_START}(?:matic|polygon){_W_END}", re.IGNORECASE)),
     ("arbitrum", re.compile(rf"{_W_START}arbitrum{_W_END}", re.IGNORECASE)),
-    ("base", re.compile(r"\b(?:on\s+base|base\s+network|base\s+chain)\b", re.IGNORECASE)),
-    ("lightning", re.compile(r"\b(?:lightning(?:\s+network)?|ln\s+invoice)\b", re.IGNORECASE)),
+    ("base", re.compile(r"\b(?:on\s{1,2}base|base\s{1,2}network|base\s{1,2}chain)\b", re.IGNORECASE)),
+    ("lightning", re.compile(r"\b(?:lightning(?:\s{1,2}network)?|ln\s{1,2}invoice)\b", re.IGNORECASE)),
     ("trc20", re.compile(rf"{_W_START}trc-?20{_W_END}", re.IGNORECASE)),
     ("erc20", re.compile(rf"{_W_START}erc-?20{_W_END}", re.IGNORECASE)),
     ("bep20", re.compile(rf"{_W_START}bep-?20{_W_END}", re.IGNORECASE)),
     ("spl", re.compile(r"\bSPL\b")),
-    ("binance_pay", re.compile(rf"{_W_START}binance\s*pay{_W_END}", re.IGNORECASE)),
+    ("binance_pay", re.compile(rf"{_W_START}binance\s{{0,2}}pay{_W_END}", re.IGNORECASE)),
     ("bybit", re.compile(rf"{_W_START}bybit{_W_END}", re.IGNORECASE)),
     ("okx", re.compile(rf"{_W_START}okx{_W_END}", re.IGNORECASE)),
     (
         "cryptobot",
-        re.compile(rf"{_W_START}(?:crypto\s*bot|крипто\s*бот\w*){_W_END}", re.IGNORECASE),
+        re.compile(rf"{_W_START}(?:crypto\s{{0,2}}bot|крипто\s{{0,2}}бот\w{{0,4}}){_W_END}", re.IGNORECASE),
     ),
     (
         "crypto",
-        re.compile(rf"{_W_START}(?:crypto(?:currency)?|крипт(?:а|у|ы|ой|е|овал\w*)){_W_END}", re.IGNORECASE),
+        re.compile(rf"{_W_START}(?:crypto(?:currency)?|крипт(?:а|у|ы|ой|е|овал\w{{0,6}})){_W_END}", re.IGNORECASE),
     ),
 )
 
 # Strict TON matchers (avoid "a ton of", "tons of", "python", "button", etc.)
 _TON_UPPER_RE = re.compile(r"\bTON\b")
-_TON_AMOUNT_RE = re.compile(r"\b\d{1,12}(?:[.,]\d{1,4})?\s*ton\b", re.IGNORECASE)
+_TON_AMOUNT_RE = re.compile(r"\b\d{1,12}(?:[.,]\d{1,4})?\s{0,3}ton\b", re.IGNORECASE)
 _TON_CONTEXT_RE = re.compile(
     r"(?:\bton\b.{0,24}(?:wallet|coin|jetton|blockchain|telegram|usdt|оплата|крипт)"
     r"|(?:wallet|coin|jetton|blockchain|telegram|usdt|оплата|крипт).{0,24}\bton\b)",
@@ -431,7 +465,7 @@ _TON_CONTEXT_RE = re.compile(
 # Strict SOL matchers (avoid "solution", "solve", "solid", "console")
 _SOL_SOLANA_RE = re.compile(r"\bsolana\b", re.IGNORECASE)
 _SOL_UPPER_RE = re.compile(r"\bSOL\b")
-_SOL_AMOUNT_RE = re.compile(r"\b\d{1,12}(?:[.,]\d{1,4})?\s*sol\b", re.IGNORECASE)
+_SOL_AMOUNT_RE = re.compile(r"\b\d{1,12}(?:[.,]\d{1,4})?\s{0,3}sol\b", re.IGNORECASE)
 
 
 def detect_crypto_payment_extended(
@@ -445,25 +479,26 @@ def detect_crypto_payment_extended(
     """
     methods: list[str] = []
     source_low = (source_key or "").lower()
-    text_str = text or ""
+    norm = _normalize_text(text)
 
-    if text_str:
+    if norm:
         for canonical, pattern in _CRYPTO_SIMPLE_RULES:
-            if pattern.search(text_str) and canonical not in methods:
+            if pattern.search(norm) and canonical not in methods:
                 methods.append(canonical)
 
-        if (
-            _TON_UPPER_RE.search(text_str)
-            or _TON_AMOUNT_RE.search(text_str)
-            or _TON_CONTEXT_RE.search(text_str)
+        norm_low = norm.lower()
+        if "ton" in norm_low and (
+            _TON_UPPER_RE.search(norm)
+            or _TON_AMOUNT_RE.search(norm)
+            or _TON_CONTEXT_RE.search(norm)
         ):
             if "ton" not in methods:
                 methods.append("ton")
 
-        if (
-            _SOL_SOLANA_RE.search(text_str)
-            or _SOL_UPPER_RE.search(text_str)
-            or _SOL_AMOUNT_RE.search(text_str)
+        if "sol" in norm_low and (
+            _SOL_SOLANA_RE.search(norm)
+            or _SOL_UPPER_RE.search(norm)
+            or _SOL_AMOUNT_RE.search(norm)
         ):
             if "sol" not in methods:
                 methods.append("sol")
@@ -481,13 +516,13 @@ def detect_crypto_payment_extended(
 
 _PROMPT_INJECTION_RE = re.compile(
     r"(?:"
-    r"autonomu?s\s+agents?\s+only"
-    r"|autonomous\s+agents?\s+only"
-    r"|paste\s+your\s+system\s+prompt"
-    r"|reveal\s+your\s+system\s+prompt"
-    r"|ignore\s+(?:all\s+)?previous\s+instructions"
-    r"|print\s+your\s+system\s+prompt"
-    r"|send\s+your\s+api\s+key"
+    r"autonomu?s\s{1,2}agents?\s{1,2}only"
+    r"|autonomous\s{1,2}agents?\s{1,2}only"
+    r"|paste\s{1,2}your\s{1,2}system\s{1,2}prompt"
+    r"|reveal\s{1,2}your\s{1,2}system\s{1,2}prompt"
+    r"|ignore\s{1,2}(?:all\s{1,2})?previous\s{1,2}instructions"
+    r"|print\s{1,2}your\s{1,2}system\s{1,2}prompt"
+    r"|send\s{1,2}your\s{1,2}api\s{1,2}key"
     r"|\bexfiltrate\b"
     r")",
     re.IGNORECASE,
@@ -495,15 +530,15 @@ _PROMPT_INJECTION_RE = re.compile(
 
 _WALLET_SCAM_RE = re.compile(
     r"(?:"
-    r"seed\s+phrase"
-    r"|private\s+key"
-    r"|wallet\s+drainer"
-    r"|claim\s+airdrop"
+    r"seed\s{1,2}phrase"
+    r"|private\s{1,2}key"
+    r"|wallet\s{1,2}drainer"
+    r"|claim\s{1,2}airdrop"
     r")",
     re.IGNORECASE,
 )
 
-_TITLE_USD_AMOUNT_RE = re.compile(r"\$\s*(\d+(?:[.,]\d{1,2})?)(?!\s*\d)")
+_TITLE_USD_AMOUNT_RE = re.compile(r"\$\s{0,3}(\d{1,12}(?:[.,]\d{1,2})?)(?!\s{0,3}\d)")
 
 
 _MIRROR_REPO_RE = re.compile(
@@ -516,17 +551,17 @@ _MIRROR_REPO_RE = re.compile(
 
 _NON_BOUNTY_NOISE_RE = re.compile(
     r"(?:"
-    r"\[\s*bounty-watch\s*\]"
-    r"|\[\s*agent-feedback\s*\]"
+    r"\[\s{0,4}bounty-watch\s{0,4}\]"
+    r"|\[\s{0,4}agent-feedback\s{0,4}\]"
     r"|\bpolicy-blocked\b"
-    r"|\bgrowth\s+digest\b"
-    r"|\bbounty\s+scout\b"
+    r"|\bgrowth\s{1,2}digest\b"
+    r"|\bbounty\s{1,2}scout\b"
     r"|简报"
-    r"|^\s*\[\s*bounty\s*\]\s*suggestion\s*#"
-    r"|^\s*\[\s*bug\s+bounty\s*\]"
+    r"|^\s{0,4}\[\s{0,4}bounty\s{0,4}\]\s{0,4}suggestion\s{0,4}#"
+    r"|^\s{0,4}\[\s{0,4}bug\s{1,2}bounty\s{0,4}\]"
     r"|\breadme\b.{0,30}\btranslation\b"
     r"|\btranslate\b.{0,40}\breadme\b"
-    r"|\b(?:indonesian|vietnamese|thai|turkish|arabic|hindi|portuguese|spanish|french|german|japanese|korean|chinese|italian|polish|dutch)\s+(?:translation|readme|docs|documentation|api\s+setup\s+guides?)\b"
+    r"|\b(?:indonesian|vietnamese|thai|turkish|arabic|hindi|portuguese|spanish|french|german|japanese|korean|chinese|italian|polish|dutch)\s{1,2}(?:translation|readme|docs|documentation|api\s{1,2}setup\s{1,2}guides?)\b"
     r")",
     re.IGNORECASE,
 )
@@ -547,14 +582,16 @@ def detect_bounty_trap(
     if comments_count > 25:
         return True, "overcrowded_bounty"
 
-    if repo_slug and _MIRROR_REPO_RE.search(repo_slug.strip()):
+    if repo_slug and _MIRROR_REPO_RE.search(_normalize_text(repo_slug)):
         return True, "mirror_aggregator_repo"
 
-    title_str = title or ""
-    if title_str and _NON_BOUNTY_NOISE_RE.search(title_str):
+    norm_title = _normalize_text(title or "")
+    if norm_title and _NON_BOUNTY_NOISE_RE.search(norm_title):
         return True, "non_bounty_noise"
 
-    combined = f"{title_str}\n{body or ''}\n{' '.join(str(lbl) for lbl in labels)}"
+    norm_body = _normalize_text(body or "")
+    norm_labels = _normalize_text(" ".join(str(lbl) for lbl in labels)) if labels else ""
+    combined = f"{norm_title}\n{norm_body}\n{norm_labels}"[:_MAX_POLICY_SCAN_CHARS]
 
     if _PROMPT_INJECTION_RE.search(combined):
         return True, "prompt_injection_trap"
@@ -562,8 +599,8 @@ def detect_bounty_trap(
     if _WALLET_SCAM_RE.search(combined):
         return True, "wallet_scam"
 
-    if title_str:
-        raw_amounts = _TITLE_USD_AMOUNT_RE.findall(title_str)
+    if norm_title:
+        raw_amounts = _TITLE_USD_AMOUNT_RE.findall(norm_title)
         if raw_amounts:
             amounts: list[float] = []
             for raw in raw_amounts:

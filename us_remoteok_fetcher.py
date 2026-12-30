@@ -15,6 +15,7 @@ import logging
 import re
 from typing import Any
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from contracts import ExternalFetchResult, ExternalItem
@@ -23,11 +24,23 @@ logger = logging.getLogger(__name__)
 
 REMOTEOK_API_URL: str = "https://remoteok.com/api"
 MAX_READ_BYTES: int = 8 * 1024 * 1024  # 8 MB bound
+MAX_RESPONSE_BYTES: int = 6 * 1024 * 1024 + 1  # 6 MB + 1 byte overflow sentinel
 DEFAULT_USER_AGENT: str = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/122.0.0.0 Safari/537.36"
 )
+
+_SCRIPT_STYLE_RE: re.Pattern[str] = re.compile(
+    r"<(script|style)[^>]*>[\s\S]*?</\1>", re.IGNORECASE
+)
+_BLOCK_TAG_RE: re.Pattern[str] = re.compile(
+    r"<(?:br|p|div|li|tr)[^>]*>", re.IGNORECASE
+)
+_HTML_TAG_RE: re.Pattern[str] = re.compile(r"<[^>]+>")
+_HORIZONTAL_WS_RE: re.Pattern[str] = re.compile(r"[ \t]+")
+_MULTI_NEWLINE_RE: re.Pattern[str] = re.compile(r"\n\s*\n+")
+_TAG_CLEAN_RE: re.Pattern[str] = re.compile(r"[^\w\s-]")
 
 _WORLDWIDE_KEYWORDS: frozenset[str] = frozenset(
     {
@@ -178,12 +191,12 @@ def _clean_html(raw_html: str) -> str:
     """Strip HTML tags, decode entities, and normalize whitespace."""
     if not raw_html:
         return ""
-    text = re.sub(r"<(script|style)[^>]*>[\s\S]*?</\1>", " ", raw_html, flags=re.IGNORECASE)
-    text = re.sub(r"<(?:br|p|div|li|tr)[^>]*>", "\n", text, flags=re.IGNORECASE)
-    text = re.sub(r"<[^>]+>", " ", text)
+    text = _SCRIPT_STYLE_RE.sub(" ", raw_html)
+    text = _BLOCK_TAG_RE.sub("\n", text)
+    text = _HTML_TAG_RE.sub(" ", text)
     text = html.unescape(text)
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n\s*\n+", "\n\n", text)
+    text = _HORIZONTAL_WS_RE.sub(" ", text)
+    text = _MULTI_NEWLINE_RE.sub("\n\n", text)
     return text.strip()
 
 
@@ -321,7 +334,7 @@ def parse_remoteok_payload(
             item_tags.append("contract")
 
         for t in tags_clean:
-            clean_t = re.sub(r"[^\w\s-]", "", t).strip()
+            clean_t = _TAG_CLEAN_RE.sub("", t).strip()
             if clean_t and clean_t not in item_tags:
                 item_tags.append(clean_t)
 
@@ -378,6 +391,9 @@ class USRemoteOKFetcher:
         self.api_url = api_url
 
     def _fetch_sync(self) -> bytes:
+        parsed = urllib.parse.urlparse(self.api_url)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            raise ValueError(f"Unsupported or invalid RemoteOK URL scheme: {self.api_url!r}")
         req = urllib.request.Request(
             self.api_url,
             headers={
@@ -387,7 +403,12 @@ class USRemoteOKFetcher:
             },
         )
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            return resp.read(MAX_READ_BYTES)
+            data = resp.read(MAX_RESPONSE_BYTES)
+            if len(data) >= MAX_RESPONSE_BYTES:
+                raise ValueError(
+                    f"RemoteOK response exceeded maximum allowed size ({MAX_RESPONSE_BYTES - 1} bytes)"
+                )
+            return data
 
     async def fetch(
         self,

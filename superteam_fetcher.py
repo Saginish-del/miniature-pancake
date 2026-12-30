@@ -18,6 +18,7 @@ import logging
 import re
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import aiohttp
 
@@ -75,6 +76,14 @@ _DEV_KEYWORD_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
+
+
+def _validate_http_url(url: str) -> str:
+    """Validate that a URL strictly uses the http or https scheme with a non-empty host."""
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Disallowed or invalid URL scheme: {url!r}")
+    return url
 
 
 def _parse_iso_datetime(raw: Any) -> datetime | None:
@@ -292,7 +301,7 @@ class SuperteamEarnFetcher:
 
     def _build_url(self, norm_target: str) -> str:
         if norm_target.startswith(("http://", "https://")):
-            return norm_target
+            return _validate_http_url(norm_target)
         limit = max(1, min(100, int(getattr(self.config, "superteam_limit", DEFAULT_SUPERTEAM_LIMIT))))
         if norm_target in ("bounty", "project"):
             return f"{SUPERTEAM_API_BASE}?take={limit}&type={norm_target}"
@@ -328,7 +337,7 @@ class SuperteamEarnFetcher:
 
     @staticmethod
     async def _read_response_bytes(resp: Any, max_bytes: int = MAX_RESPONSE_BYTES) -> bytes:
-        """Read response payload up to max_bytes, supporting both aiohttp and simple mocks."""
+        """Read response payload up to max_bytes using bounded reads."""
         content = getattr(resp, "content", None)
         iter_chunked = getattr(content, "iter_chunked", None) if content is not None else None
         if callable(iter_chunked):
@@ -342,10 +351,22 @@ class SuperteamEarnFetcher:
                     chunks.append(chunk)
                 return b"".join(chunks)
             except TypeError:
-                # Mock content object was not async-iterable; fall through to resp.read().
+                # Mock content object was not async-iterable; fall through to bounded read.
                 pass
 
-        data = await resp.read()
+        content_read = getattr(content, "read", None) if content is not None else None
+        if callable(content_read):
+            data = await content_read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise ValueError(f"Response exceeded {max_bytes} bytes limit")
+            return bytes(data)
+
+        try:
+            data = await resp.read(max_bytes + 1)
+        except TypeError as exc:
+            raise ValueError(
+                f"Response object does not support bounded read (limit {max_bytes} bytes)"
+            ) from exc
         if len(data) > max_bytes:
             raise ValueError(f"Response exceeded {max_bytes} bytes limit")
         return bytes(data)
@@ -368,7 +389,15 @@ class SuperteamEarnFetcher:
                 error=f"Rate limit deferral active ({deferred_sec:.0f}s remaining)",
             )
 
-        url = self._build_url(norm)
+        try:
+            url = _validate_http_url(self._build_url(norm))
+        except ValueError as exc:
+            return ExternalFetchResult(
+                source_type=SOURCE_SUPERTEAM,
+                target=norm,
+                error=str(exc),
+            )
+
         headers: dict[str, str] = {
             "Accept": "application/json",
             "User-Agent": DEFAULT_USER_AGENT,

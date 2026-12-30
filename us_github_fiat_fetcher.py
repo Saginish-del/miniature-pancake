@@ -19,6 +19,8 @@ logger = logging.getLogger(__name__)
 
 GITHUB_SEARCH_ISSUES_URL = "https://api.github.com/search/issues"
 DEFAULT_MAX_UNAUTH_QUERIES = 3
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024 + 1
+_ALLOWED_URL_SCHEMES = frozenset({"http", "https"})
 
 # Curated GitHub Search queries targeting FIAT USD bounties/contracts.
 # Each query stays safely under GitHub's 256-char and <=5 boolean operator limits.
@@ -116,6 +118,12 @@ def _is_crypto_issue(
 ) -> bool:
     combined = "\n".join([title, body, " ".join(labels), owner_repo, html_url])
     return bool(_CRYPTO_EXCLUSION_RE.search(combined))
+
+
+def _validate_http_url(url: str) -> None:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() not in _ALLOWED_URL_SCHEMES:
+        raise ValueError(f"Unsupported URL scheme: {parsed.scheme!r}")
 
 
 def parse_github_usd_issues(
@@ -279,6 +287,7 @@ class USGitHubFiatFetcher:
             }
         )
         url = f"{GITHUB_SEARCH_ISSUES_URL}?{params}"
+        _validate_http_url(url)
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": self._user_agent,
@@ -290,13 +299,18 @@ class USGitHubFiatFetcher:
         req = urllib.request.Request(url, headers=headers, method="GET")
         try:
             with urllib.request.urlopen(req, timeout=self._timeout_sec) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
+                raw_bytes = resp.read(MAX_RESPONSE_BYTES)
+                if len(raw_bytes) >= MAX_RESPONSE_BYTES:
+                    raise RuntimeError(
+                        f"GitHub API response exceeded maximum size ({MAX_RESPONSE_BYTES - 1} bytes)"
+                    )
+                raw = raw_bytes.decode("utf-8", errors="replace")
                 data = json.loads(raw)
                 return data if isinstance(data, dict) else {}
         except urllib.error.HTTPError as exc:
             body_text = ""
             try:
-                body_text = exc.read().decode("utf-8", errors="replace")[:300]
+                body_text = exc.read(1024).decode("utf-8", errors="replace")[:300]
             except Exception:
                 pass
             if exc.code in (403, 429):
@@ -372,4 +386,3 @@ class USGitHubFiatFetcher:
             items=collected,
             error=error_msg,
         )
-""

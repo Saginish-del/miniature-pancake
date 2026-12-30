@@ -9,6 +9,7 @@ import logging
 import re
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import aiohttp
 
@@ -26,6 +27,7 @@ __all__ = ["TelegramWebFetcher", "parse_tg_web_html"]
 logger = logging.getLogger(__name__)
 
 _MAX_BODY_BYTES = 3 * 1024 * 1024
+MAX_RESPONSE_BYTES = 6 * 1024 * 1024 + 1
 _DEFAULT_TIMEOUT_SEC = 20.0
 _DEFAULT_RETRY_AFTER_SEC = 30.0
 _MAX_RETRY_AFTER_SEC = 300.0
@@ -372,7 +374,24 @@ class TelegramWebFetcher:
                     raise ValueError(f"response body exceeds {_MAX_BODY_BYTES} bytes")
                 chunks.append(chunk)
             return b"".join(chunks)
-        data = await resp.read()
+        content_read = getattr(content, "read", None) if content is not None else None
+        if callable(content_read):
+            chunks = []
+            total = 0
+            while True:
+                remaining = _MAX_BODY_BYTES + 1 - total
+                chunk = await content_read(min(65536, remaining))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > _MAX_BODY_BYTES:
+                    raise ValueError(f"response body exceeds {_MAX_BODY_BYTES} bytes")
+                chunks.append(chunk)
+            return b"".join(chunks)
+        try:
+            data = await resp.read(MAX_RESPONSE_BYTES)
+        except TypeError:
+            data = await resp.read()
         if len(data) > _MAX_BODY_BYTES:
             raise ValueError(f"response body exceeds {_MAX_BODY_BYTES} bytes")
         return data
@@ -392,6 +411,14 @@ class TelegramWebFetcher:
             )
 
         url = f"https://t.me/s/{channel}"
+        parsed_url = urlparse(url)
+        if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+            return ExternalFetchResult(
+                source_type=SOURCE_TG_WEB,
+                target=channel,
+                error="invalid URL scheme",
+            )
+
         headers: dict[str, str] = {
             "User-Agent": _USER_AGENT,
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",

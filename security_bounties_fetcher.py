@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import re
 import time
 from typing import Any, Sequence
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -16,13 +17,24 @@ from payment_policy import detect_bounty_trap
 TON_BOUNTIES_API_URL = (
     "https://api.github.com/repos/ton-society/grants-and-bounties/issues?state=open&per_page=25"
 )
+MAX_RESPONSE_BYTES = 6 * 1024 * 1024 + 1
 
 _BUDGET_RE = re.compile(
     r"(?:\$\s*\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s*(?:USD[TC]?|TON))",
     re.IGNORECASE,
 )
+_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _CLOSED_STATUSES = frozenset({"finished", "completed", "closed", "ended", "judging", "escalating"})
 _OPEN_STATUSES = frozenset({"open", "active", "live", "upcoming", "created"})
+_ALLOWED_SCHEMES = frozenset({"http", "https"})
+
+
+def _validate_http_url(url: str) -> str:
+    cleaned = str(url or "").strip()
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() not in _ALLOWED_SCHEMES or not parsed.netloc:
+        raise ValueError(f"Unsupported URL scheme for {url!r}; only http and https are allowed")
+    return cleaned
 
 
 def _extract_budget_hint(*parts: str) -> str:
@@ -35,7 +47,7 @@ def _extract_budget_hint(*parts: str) -> str:
 
 
 def _parse_datetime(value: Any) -> datetime | None:
-    if value is None or value == "":
+    if value is None or value == "" or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
         ts = float(value)
@@ -58,13 +70,13 @@ def _parse_datetime(value: Any) -> datetime | None:
 
 
 def _parse_prize_amount(raw: Any) -> tuple[float, str]:
-    if raw is None:
+    if raw is None or isinstance(raw, bool):
         return 0.0, ""
     if isinstance(raw, (int, float)):
         val = float(raw)
         return (val, f"${val:,.0f} USDC") if val > 0 else (0.0, "")
     text = str(raw).strip()
-    nums = re.findall(r"\d[\d,]*(?:\.\d+)?", text)
+    nums = _NUMBER_RE.findall(text)
     if not nums:
         return 0.0, ""
     try:
@@ -132,7 +144,7 @@ def parse_ton_bounties_issues(raw_issues: Sequence[Any], *, limit: int = 25) -> 
 
 def parse_audit_contests_json(
     payload: Any,
-    *, 
+    *,
     platform: str = "sherlock",
     limit: int = 15,
 ) -> list[ExternalItem]:
@@ -250,6 +262,7 @@ class SecurityBountiesFetcher:
             await self._client.aclose()
 
     async def _get_json(self, url: str, *, use_github_auth: bool = False) -> Any | None:
+        safe_url = _validate_http_url(url)
         async with self._lock:
             elapsed = time.monotonic() - self._last_request_at
             if elapsed < self._min_interval_sec:
@@ -257,9 +270,9 @@ class SecurityBountiesFetcher:
             headers: dict[str, str] = {"Accept": "application/json"}
             if use_github_auth and self._github_token:
                 headers["Authorization"] = f"Bearer {self._github_token}"
-            if url in self._etags:
-                headers["If-None-Match"] = self._etags[url]
-            resp = await self._client.get(url, headers=headers)
+            if safe_url in self._etags:
+                headers["If-None-Match"] = self._etags[safe_url]
+            resp = await self._client.get(safe_url, headers=headers)
             self._last_request_at = time.monotonic()
 
         if resp.status_code == 304:
@@ -270,9 +283,15 @@ class SecurityBountiesFetcher:
                 await asyncio.sleep(min(float(retry_after), 10.0))
             resp.raise_for_status()
         resp.raise_for_status()
+        content_length = resp.headers.get("Content-Length")
+        if content_length and content_length.isdigit() and int(content_length) >= MAX_RESPONSE_BYTES:
+            raise ValueError(f"Response exceeds maximum allowed size ({MAX_RESPONSE_BYTES - 1} bytes)")
+        raw_content = getattr(resp, "content", None)
+        if isinstance(raw_content, (bytes, bytearray)) and len(raw_content) >= MAX_RESPONSE_BYTES:
+            raise ValueError(f"Response exceeds maximum allowed size ({MAX_RESPONSE_BYTES - 1} bytes)")
         etag = resp.headers.get("ETag")
         if etag:
-            self._etags[url] = etag
+            self._etags[safe_url] = etag
         return resp.json()
 
     async def fetch_ton_bounties(

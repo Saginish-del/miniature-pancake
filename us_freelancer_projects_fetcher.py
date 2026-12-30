@@ -30,6 +30,7 @@ DEFAULT_USER_AGENT: str = (
     "Mozilla/5.0 (compatible; tg-scout-radar/2.0; +https://www.freelancer.com)"
 )
 SOURCE_KEY_US_FREELANCE: str = "us_freelance_projects"
+MAX_RESPONSE_BYTES: int = 4 * 1024 * 1024 + 1
 
 _CRYPTO_RE = re.compile(
     r"\b(?:"
@@ -259,6 +260,9 @@ class USFreelancerProjectsFetcher:
         self.base_url = base_url or FREELANCER_PROJECTS_API_URL
 
     def _fetch_json(self, url: str) -> dict[str, Any]:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            raise ValueError(f"Unsupported URL scheme or missing host: {url!r}")
         req = urllib.request.Request(
             url,
             headers={
@@ -268,7 +272,10 @@ class USFreelancerProjectsFetcher:
             method="GET",
         )
         with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
+            raw_bytes = resp.read(MAX_RESPONSE_BYTES)
+        if len(raw_bytes) >= MAX_RESPONSE_BYTES:
+            raise ValueError(f"Response exceeded {MAX_RESPONSE_BYTES - 1} byte limit")
+        raw = raw_bytes.decode("utf-8", errors="replace")
         payload = json.loads(raw)
         if not isinstance(payload, dict):
             raise ValueError("Unexpected non-object JSON payload from Freelancer API")

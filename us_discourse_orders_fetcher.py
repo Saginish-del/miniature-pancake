@@ -88,6 +88,14 @@ _SELF_PROMO_TITLE_RE = re.compile(
     r"|\(\s*commission(?:\s*,\s*remote)?\s*\)"
     r"|\b(?:portuguese|german|french|spanish|dutch|polish|italian)\s+required\b"
     r"|\bin\s+deutsch\b"
+    r"|\bi\s+build\s+the\s+parts\b"
+    r"|\bsend\s+me\s+a\s+message\s+(?:here\s+)?with\s+what\s+fails\b"
+    r"|\bif\s+your\s+(?:scenario|workflow|automation)\s+hits\s+a\s+wall\b"
+    r"|\bi['’]?ll\s+tell\s+you\s+if\s+i\s+can\s+help\b"
+    r"|\bavailable\s+(?:make(?:\.com)?|n8n|freelance|remote|senior|fullstack|full[-\s]?stack|ai|automation|python|react)?\s*(?:developer|dev|expert|specialist|builder|engineer|freelancer|consultant)\b"
+    r"|\bwhite[-\s]?label\s+friendly\b"
+    r"|\|\s*ai\s+business\s+automation\b"
+    r"|\bfixed[-\s]?price\s+(?:make\.com|n8n)\b[^\n]{0,60}\b(?:fixes|operations|onboarding|scenarios)\b"
     r"|\b(?:pro\s*bono|unpaid|volunteer|equity[-\s]only|revenue[-\s]share\s+only|commission[-\s]only)\b)",
     re.IGNORECASE,
 )
@@ -115,6 +123,10 @@ _SELF_PROMO_BODY_RE = re.compile(
     r"|\bwe\s+are\s+(?:a|an)\s+[^\n]{0,40}\s+(?:platinum|gold|official)\s+partner\b"
     r"|\boffering\s+(?:my|our)\s+(?:development\s+|automation\s+|freelance\s+)?services\b"
     r"|\b(?:i|we)\s+(?:help\s+businesses|build\s+custom\s+(?:scenarios|workflows|automations)\s+for\s+clients)\b"
+    r"|\bi\s+build\s+the\s+parts\b"
+    r"|\bsend\s+me\s+a\s+message\s+(?:here\s+)?with\s+what\s+fails\b"
+    r"|\bif\s+your\s+(?:scenario|workflow|automation)\s+hits\s+a\s+wall\b"
+    r"|\bi['’]?ll\s+tell\s+you\s+if\s+i\s+can\s+help\b"
     r"|\bbook\s+a\s+free\s+(?:call|consultation|audit|diagnosis)\b"
     r"|\bfree\s+diagnosis\s+first\b"
     r"|\b(?:dm|message)\s+me\s+(?:if\s+you\s+need|to\s+hire|for\s+a\s+free\s+(?:quote|audit|diagnosis))\b"
@@ -615,6 +627,7 @@ def parse_discourse_category_json(
     limit: int = 20,
     max_age_hours: int = 720,
     exclude_crypto: bool = True,
+    max_replies: int = 60,
 ) -> list[ExternalItem]:
     """Parse a Discourse category `.json` payload into filtered ExternalItem objects."""
     if not isinstance(data, dict):
@@ -644,6 +657,17 @@ def parse_discourse_category_json(
         topic_id = topic.get("id")
         if topic_id is None:
             continue
+
+        if max_replies > 0:
+            raw_reply_count = topic.get("reply_count")
+            raw_posts_count = topic.get("posts_count")
+            reply_count = 0
+            if isinstance(raw_reply_count, (int, float)) and not isinstance(raw_reply_count, bool):
+                reply_count = max(reply_count, int(raw_reply_count))
+            if isinstance(raw_posts_count, (int, float)) and not isinstance(raw_posts_count, bool):
+                reply_count = max(reply_count, max(0, int(raw_posts_count) - 1))
+            if reply_count > max_replies:
+                continue
 
         title = html_lib.unescape(str(topic.get("title") or "")).strip()
         raw_excerpt = str(topic.get("excerpt") or "")
@@ -803,6 +827,9 @@ class USDiscourseOrdersFetcher:
         self._semaphore = asyncio.Semaphore(self.max_concurrency)
 
     def _fetch_json_sync(self, url: str) -> dict[str, Any]:
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            raise ValueError(f"Unsupported or invalid URL scheme: {url!r}")
         req = urllib.request.Request(
             url,
             headers={

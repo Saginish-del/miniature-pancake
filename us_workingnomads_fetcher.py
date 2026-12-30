@@ -11,6 +11,7 @@ import logging
 import re
 from typing import Any
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from contracts import ExternalFetchResult, ExternalItem, SOURCE_RSS
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 WORKINGNOMADS_API_URL: str = "https://www.workingnomads.com/api/exposed_jobs/"
 SOURCE_KEY_WORKINGNOMADS: str = "us_workingnomads"
-MAX_RESPONSE_BYTES: int = 6 * 1024 * 1024  # 6 MB bounded read
+MAX_RESPONSE_BYTES: int = 4 * 1024 * 1024  # 4 MB bounded read
 
 _HTML_BLOCK_RE = re.compile(r"<(?:br\s*/?|/?(?:p|div|li|ul|ol|h[1-6]|tr|section|article))\b[^>]*>", re.IGNORECASE)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -95,6 +96,13 @@ def _parse_pub_date(raw: Any) -> tuple[datetime | None, str]:
     return None, text
 
 
+def _validate_http_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Unsupported or invalid URL scheme for Working Nomads API: {parsed.scheme!r}")
+    return url
+
+
 def is_workingnomads_location_eligible(location: str) -> bool:
     """Return True if Working Nomads location allows Anywhere/Worldwide/Global/APAC/Asia."""
     loc = _clean_text(location)
@@ -111,7 +119,7 @@ def is_workingnomads_location_eligible(location: str) -> bool:
 
 def parse_workingnomads_payload(
     data: list[Any],
-    *, 
+    *,
     limit: int = 50,
     max_age_hours: int = 168,
     worldwide_only: bool = True,
@@ -206,7 +214,7 @@ class USWorkingNomadsFetcher:
 
     def __init__(
         self,
-        *, 
+        *,
         api_url: str = WORKINGNOMADS_API_URL,
         timeout: float = 15.0,
         user_agent: str = "tg-scout-us-radar/4.0",
@@ -216,6 +224,7 @@ class USWorkingNomadsFetcher:
         self.user_agent = (user_agent or "tg-scout-us-radar/4.0").strip()
 
     async def _download_json_bytes(self) -> bytes:
+        url = _validate_http_url(self.api_url)
         headers = {
             "User-Agent": self.user_agent,
             "Accept": "application/json",
@@ -223,32 +232,33 @@ class USWorkingNomadsFetcher:
         if aiohttp is not None:
             client_timeout = aiohttp.ClientTimeout(total=self.timeout)
             async with aiohttp.ClientSession(timeout=client_timeout, headers=headers) as session:
-                async with session.get(self.api_url) as resp:
+                async with session.get(url) as resp:
                     if resp.status >= 400:
                         raise RuntimeError(f"HTTP {resp.status} from Working Nomads API")
                     buf = bytearray()
                     async for chunk in resp.content.iter_chunked(65536):
                         buf.extend(chunk)
                         if len(buf) > MAX_RESPONSE_BYTES:
-                            raise ValueError("Working Nomads response exceeded 6MB limit")
+                            raise ValueError("Working Nomads response exceeded 4MB limit")
                     return bytes(buf)
 
         def _sync_fetch() -> bytes:
-            req = urllib.request.Request(self.api_url, headers=headers, method="GET")
+            safe_url = _validate_http_url(url)
+            req = urllib.request.Request(safe_url, headers=headers, method="GET")
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 status = getattr(resp, "status", 200)
                 if status >= 400:
                     raise RuntimeError(f"HTTP {status} from Working Nomads API")
                 raw = resp.read(MAX_RESPONSE_BYTES + 1)
                 if len(raw) > MAX_RESPONSE_BYTES:
-                    raise ValueError("Working Nomads response exceeded 6MB limit")
+                    raise ValueError("Working Nomads response exceeded 4MB limit")
                 return raw
 
         return await asyncio.to_thread(_sync_fetch)
 
     async def fetch(
         self,
-        *, 
+        *,
         limit: int = 50,
         max_age_hours: int = 168,
         worldwide_only: bool = True,

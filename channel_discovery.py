@@ -1005,7 +1005,7 @@ class ChannelDiscoveryService:
                     continue
                 if resp.status >= 400:
                     return None
-                data = resp.read()
+                data = resp.read(4 * 1024 * 1024)
                 return data.decode("utf-8", errors="replace")
             except Exception:
                 return None
