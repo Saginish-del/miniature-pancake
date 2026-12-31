@@ -645,8 +645,22 @@ def _make_handler(config: ProxyConfig) -> type[BaseHTTPRequestHandler]:
             _log(f"{self.address_string()} - {format % args}")
 
         def _send_cors_headers(self) -> None:
-            for key, value in CORS_HEADERS.items():
-                self.send_header(key, value)
+            origin = (self.headers.get("Origin") or "").strip()
+            self.send_header("Access-Control-Allow-Origin", origin if origin else "*")
+            if origin:
+                self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+            req_headers = (self.headers.get("Access-Control-Request-Headers") or "").strip()
+            if req_headers:
+                self.send_header("Access-Control-Allow-Headers", req_headers)
+            else:
+                self.send_header(
+                    "Access-Control-Allow-Headers",
+                    "Authorization, Content-Type, X-API-Key, X-Requested-With, HTTP-Referer, X-Title, *",
+                )
+            self.send_header("Access-Control-Expose-Headers", "*")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Access-Control-Max-Age", "86400")
 
         def _send_json(
             self,
@@ -682,12 +696,54 @@ def _make_handler(config: ProxyConfig) -> type[BaseHTTPRequestHandler]:
                 extra_headers=extra_headers,
             )
 
+        def _read_request_body(self) -> tuple[bytes | None, int, str]:
+            te = (self.headers.get("Transfer-Encoding") or "").lower()
+            if "chunked" in te:
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    size_line = self.rfile.readline(65536)
+                    if not size_line:
+                        break
+                    size_str = size_line.split(b";", 1)[0].strip()
+                    try:
+                        chunk_size = int(size_str, 16)
+                    except ValueError:
+                        return None, 400, "Invalid chunked transfer encoding"
+                    if chunk_size < 0:
+                        return None, 400, "Negative chunk size"
+                    if chunk_size == 0:
+                        # Consume trailing CRLF / headers
+                        while True:
+                            trailer = self.rfile.readline(65536)
+                            if not trailer or trailer in (b"\r\n", b"\n"):
+                                break
+                        break
+                    total += chunk_size
+                    if total > MAX_REQUEST_BODY_BYTES:
+                        return None, 413, f"Request body exceeds {MAX_REQUEST_BODY_BYTES} byte limit"
+                    chunk = self.rfile.read(chunk_size)
+                    chunks.append(chunk)
+                    self.rfile.readline(65536)  # trailing CRLF after chunk
+                return b"".join(chunks), 200, ""
+
+            content_len_raw = self.headers.get("Content-Length", "0")
+            try:
+                content_len = int(content_len_raw)
+            except ValueError:
+                return None, 400, "Invalid Content-Length header"
+            if content_len < 0:
+                return None, 400, "Negative Content-Length header"
+            if content_len > MAX_REQUEST_BODY_BYTES:
+                return None, 413, f"Request body exceeds {MAX_REQUEST_BODY_BYTES} byte limit"
+            return self.rfile.read(content_len), 200, ""
+
         def _check_auth(self, path: str) -> bool:
             if config.proxy_token is None:
                 return True
             protected = (
-                path.startswith("/v1/")
-                or path == "/chat/completions"
+                path.startswith("/v1")
+                or path.endswith("/chat/completions")
                 or path == "/models"
             )
             if not protected:
@@ -709,7 +765,7 @@ def _make_handler(config: ProxyConfig) -> type[BaseHTTPRequestHandler]:
 
         def do_GET(self) -> None:  # noqa: N802
             path = self._route_path()
-            if path == "/health":
+            if path in ("/", "/health"):
                 self._send_json(
                     200,
                     {
@@ -724,7 +780,7 @@ def _make_handler(config: ProxyConfig) -> type[BaseHTTPRequestHandler]:
             if not self._check_auth(path):
                 return
 
-            if path in ("/v1/models", "/models"):
+            if path in ("/v1/models", "/models", "/v1/chat/completions/models"):
                 data = [
                     {
                         "id": model_id,
@@ -744,29 +800,19 @@ def _make_handler(config: ProxyConfig) -> type[BaseHTTPRequestHandler]:
             if not self._check_auth(path):
                 return
 
-            if path not in ("/v1/chat/completions", "/chat/completions"):
+            if path not in (
+                "/v1/chat/completions",
+                "/chat/completions",
+                "/v1/chat/completions/chat/completions",
+                "/v1",
+            ):
                 self._send_error_json(404, f"Not found: {path}", err_type="not_found")
                 return
 
-            content_len_raw = self.headers.get("Content-Length", "0")
-            try:
-                content_len = int(content_len_raw)
-            except ValueError:
-                self._send_error_json(400, "Invalid Content-Length header", err_type="invalid_request_error")
+            raw_body, read_status, read_err = self._read_request_body()
+            if raw_body is None:
+                self._send_error_json(read_status, read_err, err_type="invalid_request_error")
                 return
-
-            if content_len < 0:
-                self._send_error_json(400, "Negative Content-Length header", err_type="invalid_request_error")
-                return
-            if content_len > MAX_REQUEST_BODY_BYTES:
-                self._send_error_json(
-                    413,
-                    f"Request body exceeds {MAX_REQUEST_BODY_BYTES} byte limit",
-                    err_type="invalid_request_error",
-                )
-                return
-
-            raw_body = self.rfile.read(content_len)
             try:
                 req_body = json.loads(raw_body.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
