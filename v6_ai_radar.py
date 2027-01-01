@@ -214,7 +214,23 @@ async def run_v6_ai_radar_scan(
         except Exception as exc:
             return [ExternalFetchResult(source_type=SOURCE_RSS, target="github_fiat", error=str(exc))]
 
-    disc_res, extra_res, hn_res, gh_res = await asyncio.gather(
+    async def _fetch_kz_freelance() -> list[ExternalFetchResult]:
+        try:
+            from kz_freelance_fetcher import fetch_kz_freelance_orders
+
+            return await fetch_kz_freelance_orders(limit_per_category=12)
+        except Exception as exc:
+            return [ExternalFetchResult(source_type=SOURCE_RSS, target="kz_freelance", error=str(exc))]
+
+    async def _fetch_us_craigslist() -> list[ExternalFetchResult]:
+        try:
+            from us_craigslist_gigs_fetcher import fetch_us_craigslist_gigs
+
+            return await fetch_us_craigslist_gigs(max_age_hours=max_age_hours, limit_per_city=4)
+        except Exception as exc:
+            return [ExternalFetchResult(source_type=SOURCE_RSS, target="us_craigslist", error=str(exc))]
+
+    disc_res, extra_res, hn_res, gh_res, kz_fl_res, cl_res = await asyncio.gather(
         _fetch_discourse(),
         fetch_v6_extra_sources(
             catalog_path=catalog_path,
@@ -224,9 +240,18 @@ async def run_v6_ai_radar_scan(
         ),
         _fetch_hn(),
         _fetch_github(),
+        _fetch_kz_freelance(),
+        _fetch_us_craigslist(),
     )
 
-    all_results: list[ExternalFetchResult] = [*disc_res, *extra_res, *hn_res, *gh_res]
+    all_results: list[ExternalFetchResult] = [
+        *kz_fl_res,
+        *cl_res,
+        *disc_res,
+        *extra_res,
+        *hn_res,
+        *gh_res,
+    ]
     report.sources_scanned = len(all_results)
 
     raw_items: list[ExternalItem] = []

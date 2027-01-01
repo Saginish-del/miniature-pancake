@@ -348,7 +348,7 @@
       "url": "https://community.webflow.com/hiring-job-board",
       "region": "US_USD",
       "niche": "fullstack_saas_mvp",
-      "enabled": true,
+      "enabled": false,
       "order_links_count": 7,
       "browser_title": "Webflow Community - Connect, build, and learn together"
     }

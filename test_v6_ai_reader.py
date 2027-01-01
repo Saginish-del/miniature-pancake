@@ -238,6 +238,26 @@ class TestV6AIOrderReader(unittest.TestCase):
         self.assertFalse(v.is_freelance_gig)
         self.assertTrue(v.is_fulltime_job)
 
+    def test_freelance_kz_parser_skips_closed_orders(self) -> None:
+        from kz_freelance_fetcher import parse_freelance_kz_listing
+
+        sample_html = """
+        <a href="/ru/jobs/project/bot-dlya-kafe/111">Нужен Telegram бот для кафе</a>
+        <a href="/ru/jobs/project/bot-dlya-kafe/111">Сделать бота на Python, оплата 120 000 ₸</a>
+        <a href="/ru/jobs/project/staryi-zakaz/222">Парсер сайта Заказ завершен Удалённо</a>
+        """
+        open_items = parse_freelance_kz_listing(sample_html)
+        self.assertEqual(len(open_items), 1)
+        self.assertEqual(open_items[0]["path"], "/ru/jobs/project/bot-dlya-kafe/111")
+
+    def test_craigslist_spam_and_date_parser(self) -> None:
+        from us_craigslist_gigs_fetcher import _CL_SPAM_TITLE_RE, _normalize_iso
+
+        self.assertIsNotNone(_CL_SPAM_TITLE_RE.search("Get Paid Up to $600 to Test AI Tools | Remote Study"))
+        self.assertIsNotNone(_CL_SPAM_TITLE_RE.search("New York Residents Wanted – Earn $10 for Website Feedback"))
+        self.assertIsNone(_CL_SPAM_TITLE_RE.search("Need Python Telegram Bot & Web Scraper ($300 fixed)"))
+        self.assertEqual(_normalize_iso("2027-01-01T00:05:23-0500"), "2027-01-01T05:05:23Z")
+
 
 if __name__ == "__main__":
     unittest.main()

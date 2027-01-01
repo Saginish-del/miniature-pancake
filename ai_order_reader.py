@@ -101,19 +101,24 @@ You MUST read the ENTIRE post carefully and decide ACCEPT or SKIP.
    - ANY mention of payment in Russian Rubles (RUB, ₽, руб, тыс. руб), Russian banks (Sber, Tinkoff/T-Bank, Alfa RF, VTB, SBP, YooMoney, Mir card), or Russian-only legal/tax requirements (ИП РФ, ООО РФ, самозанятый РФ, ГПХ РФ).
    - Kazakhstan (KZT, tenge, ₸, Kaspi, Halyk, Freedom, Almaty, Astana) IS ALLOWED and GOOD!
    - Western / International USD or EUR (Wise, Paysend, SWIFT, Payoneer, direct bank/card) IS ALLOWED and GOOD!
-4. SELF-PROMO / BEGGAR / NOT AN ORDER (skip_reason="self_promo_or_beggar"):
-   - Freelancer advertising themselves ("[For Hire]", "Available for work", "I build n8n...", "Ищу заказы").
+4. SELF-PROMO / BEGGAR / NON-CODING / NOT AN ORDER (skip_reason="self_promo_or_beggar" or "not_an_order"):
+   - Freelancer advertising themselves ("[For Hire]", "Available for work", "I build...", "Ищу заказы").
    - Someone asking repo maintainers for money ("[Bounty Proposal]", "proposing a paid contribution", doc translations).
-   - General discussion, question, tutorial, giveaway, or equity-only / unpaid / revenue-share offer.
+   - Non-coding / offline / media tasks: shooting reels/TikToks, video editing, photo retouching, graphic design/creatives, typing text in Word, CAD/Kompas blueprints, paid user-research studies, surveys, sales reps, SMM, in-person/onsite help.
+   - General discussion, question, tutorial, holiday greeting, or equity-only / unpaid / revenue-share / commission-only offer.
 5. BLOCKED PLATFORMS / PAYMENT (skip_reason="exchange_or_paypal_only"):
    - Requires Upwork, Fiverr, Freelancer.com, FL.ru, Kwork, Freelancehunt, Toptal.
    - Explicitly "PayPal only" with no other option, or crypto-only with no fiat option.
 
 === ACCEPT RULES (return verdict="ACCEPT" ONLY if ALL apply) ===
-- Real client needing a SPECIFIC one-off task/project built or fixed:
-  e.g. Telegram/Discord/WhatsApp bot, n8n/Make/Python workflow automation, web scraper/parser, landing page/website/Shopify/WordPress fix, focused SaaS MVP or web tool, API/Stripe/CRM integration, Chrome extension, CLI/script, bugfix/feature.
+- Real client needing a SPECIFIC one-off software/coding/automation deliverable that a solo dev + 20 AI coding agents can ship fast (0.5 to 4 days):
+  TOP PRIORITY (score 80–100):
+  * Telegram bots, WhatsApp/Discord bots, AI chatbots
+  * Web scrapers, parsers, data collection scripts (Python/Playwright/BeautifulSoup)
+  * Python / Node.js / JS automation scripts, API & webhook integrations, Chrome extensions, CLI tools
+  * Focused websites, landing pages, Shopify/WordPress/React/Next.js builds or fixes, small SaaS MVPs, AI agent workflows (n8n/Make/Python)
 - Clear enough scope to deliver in <= 4 days (complexity="easy" or "medium").
-- Direct client (Western USD/EUR OR Kazakhstan KZT).
+- Direct client (Western USD/EUR OR Kazakhstan KZT / Freelance.kz).
 
 === CRITICAL ANTI-HALLUCINATION RULE FOR BUDGET ===
 - Extract `budget_amount` ONLY if an explicit number/range is written in the post!
