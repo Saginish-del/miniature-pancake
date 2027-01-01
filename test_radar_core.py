@@ -190,7 +190,8 @@ class TestRadarCore(unittest.TestCase):
                 "TELEGRAM_ENABLED=0\n",
                 encoding="utf-8",
             )
-            cfg = load_bot_config(env_file, require_mtproto_credentials=False)
+            with unittest.mock.patch.dict(os.environ, {}, clear=True):
+                cfg = load_bot_config(env_file, require_mtproto_credentials=False)
             self.assertEqual(cfg.reddit_subreddits, ("forhire", "slavelabour"))
             self.assertEqual(cfg.github_repos, ("owner/repo",))
             self.assertEqual(cfg.rss_feeds, ("https://example.com/feed.xml",))

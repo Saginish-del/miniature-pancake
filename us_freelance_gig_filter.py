@@ -127,6 +127,36 @@ _EMPLOYMENT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "lemon_io",
         re.compile(r"\blemon\.io\b", re.IGNORECASE),
     ),
+    (
+        "part_time_role",
+        re.compile(r"\bpart[-\s]time\b", re.IGNORECASE),
+    ),
+    (
+        "long_term_collab",
+        re.compile(
+            r"\blong[-\s]term\s+(?:collaboration|role|position|developer|engineer|partner|hire)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "founding_tech_lead",
+        re.compile(
+            r"\b(?:founding\s+(?:technical\s+lead|engineer|developer|cto)|technical\s+lead)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "agency_role_hire",
+        re.compile(
+            r"\b(?:junior|senior|mid[-\s]?level)\s+[a-z0-9 &/-]{0,30}\b(?:engineer|developer|specialist)\b|"
+            r"\bfor\s+(?:a|an|our)\s+[a-z0-9 &/-]{0,35}\bagency\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "bounty_proposal_beggar",
+        re.compile(r"\[?\s*bounty\s+proposal\b", re.IGNORECASE),
+    ),
 )
 
 _ANNUAL_RATE_RE = re.compile(

@@ -453,6 +453,7 @@ class AISwarmBlueprint:
     direct_email_body: str
     forum_dm_reply: str
     swarm_plan_workers: tuple[dict[str, Any], ...]
+    budget_is_estimated: bool = False
 
     def to_swarm_plan_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable plan dict runnable by ``tools/swarm/swarm.py``."""
@@ -799,6 +800,12 @@ def build_ai_swarm_blueprint(
         source_url=clean_url,
     )
 
+    has_explicit_budget = (
+        budget_usd is not None
+        and isinstance(budget_usd, (int, float))
+        and math.isfinite(float(budget_usd))
+        and float(budget_usd) > 0
+    )
     quote_usd = _resolve_quote_usd(budget_usd, resolved_niche)
     milestone_split = "50% upfront / 50% on verified demo"
     safe_rate = float(usd_kzt_rate) if math.isfinite(float(usd_kzt_rate)) and float(usd_kzt_rate) > 0 else DEFAULT_USD_KZT_RATE
@@ -831,6 +838,7 @@ def build_ai_swarm_blueprint(
         direct_email_body=email_body,
         forum_dm_reply=dm_reply,
         swarm_plan_workers=workers,
+        budget_is_estimated=not has_explicit_budget,
     )
 
 

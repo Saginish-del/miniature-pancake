@@ -730,30 +730,48 @@ class ScoutBot:
         strict_wall = "on" if self._is_strict_platform_wall() else "off"
         auto_draft = "on" if self.config.auto_draft_enabled else "off"
 
-        text = "\n".join(
-            [
-                "<b>📡 TG &amp; Bounty Radar готов к работе</b>",
-                f"<b>Источники:</b> {' | '.join(source_badges)}",
-                f"<b>TG каналы ({len(active_ch)}):</b> {_format_channel_list(active_ch[:10])}",
-                f"<b>Фильтры:</b> score≥{min_score}, budget≥${min_budget:.0f}, crypto_only={crypto_only}, no_ip_docs={no_docs}, strict_kyc_wall={strict_wall}, auto_draft={auto_draft}",
-                f"<b>Интервалы:</b> TG {int(self.config.poll_interval_sec)}с / Внешние {int(self.config.external_poll_interval_sec)}с",
-                f"<b>Автоопрос:</b> {poll_status}",
-                "",
-                "<b>Команды:</b>",
-                "/scan [all|tg|tgweb|superteam|github|rss|reddit] — запустить сканирование",
-                "/leads [new|applied|crypto|tg|tgweb|superteam|github|rss|reddit] — последние 5 лидов",
-                "/digest [часы] — топ лидов (KZT/Крипта первыми)",
-                "/pitch &lt;id&gt; | /crm | /bounties | /analytics | /presets",
-                "/watch &lt;правило&gt; | /watchlist | /unwatch &lt;id&gt;",
-                "/search &lt;запрос&gt; — поиск по базе лидов",
-                "/health — статус источников и роутера",
-                "/sources | /addsource | /delsource | /toggle",
-                "/filters | /nodocs [on|off] | /strictdocs [on|off] | /minbudget &lt;usd&gt; | /minscore &lt;0-100&gt; | /crypto [on|off]",
-                "/mute &lt;author&gt; | /unmute &lt;author&gt; | /muted",
-                "/channels | /addchannel | /delchannel | /discover",
-                "/stats | /pause | /resume",
-            ]
-        )
+        if self._is_us_usd_card_mode():
+            text = "\n".join(
+                [
+                    "<b>🤖 AI-Reader Radar v6 готов к работе</b>",
+                    "<b>Режим:</b> US USD (Wise/Paysend → карта KZ) + KZ KZT (Kaspi/Halyk) | <b>≤3 дня</b> | <b>0 RUB/РФ</b> | <b>0 вакансий</b>",
+                    f"<b>Автоопрос:</b> {poll_status} (каждые {int(self.config.external_poll_interval_sec)}с)",
+                    f"<b>Роутер ИИ:</b> <code>{html.escape(self.config.router_url)}</code> ({html.escape(self.config.router_model)})",
+                    "",
+                    "<b>Основные команды:</b>",
+                    "/scan или /swarmscan [лимит] — живой v6 скан (ИИ читает полный текст каждого заказа)",
+                    "/blueprint &lt;id&gt; — план выполнения заказа роем агентов + питч",
+                    "/uspitch &lt;id&gt; | /uscalc &lt;usd&gt; — питч и расчёт чистых USD/KZT на карту",
+                    "/leads [new|applied] — сохранённые заказы в базе",
+                    "/health | /stats | /pause | /resume",
+                ]
+            )
+        else:
+            text = "\n".join(
+                [
+                    "<b>📡 TG &amp; Bounty Radar готов к работе</b>",
+                    f"<b>Источники:</b> {' | '.join(source_badges)}",
+                    f"<b>TG каналы ({len(active_ch)}):</b> {_format_channel_list(active_ch[:10])}",
+                    f"<b>Фильтры:</b> score≥{min_score}, budget≥${min_budget:.0f}, crypto_only={crypto_only}, no_ip_docs={no_docs}, strict_kyc_wall={strict_wall}, auto_draft={auto_draft}",
+                    f"<b>Интервалы:</b> TG {int(self.config.poll_interval_sec)}с / Внешние {int(self.config.external_poll_interval_sec)}с",
+                    f"<b>Автоопрос:</b> {poll_status}",
+                    "",
+                    "<b>Команды:</b>",
+                    "/scan [all|tg|tgweb|superteam|github|rss|reddit] — запустить сканирование",
+                    "/swarmscan — v6 AI-Reader скан (US USD + KZ KZT, ≤3 дня)",
+                    "/leads [new|applied|crypto|tg|tgweb|superteam|github|rss|reddit] — последние 5 лидов",
+                    "/digest [часы] — топ лидов (KZT/Крипта первыми)",
+                    "/pitch &lt;id&gt; | /crm | /bounties | /analytics | /presets",
+                    "/watch &lt;правило&gt; | /watchlist | /unwatch &lt;id&gt;",
+                    "/search &lt;запрос&gt; — поиск по базе лидов",
+                    "/health — статус источников и роутера",
+                    "/sources | /addsource | /delsource | /toggle",
+                    "/filters | /nodocs [on|off] | /strictdocs [on|off] | /minbudget &lt;usd&gt; | /minscore &lt;0-100&gt; | /crypto [on|off]",
+                    "/mute &lt;author&gt; | /unmute &lt;author&gt; | /muted",
+                    "/channels | /addchannel | /delchannel | /discover",
+                    "/stats | /pause | /resume",
+                ]
+            )
         await message.answer(text, disable_web_page_preview=True)
 
     def _get_watchlist_store(self) -> Any:
@@ -951,15 +969,57 @@ class ScoutBot:
         reply = await handle_usscan_command(raw_arg, limit=8)
         await message.answer(reply)
 
+    async def _run_v6_manual_scan(self, message: Message, *, limit: int = 8, max_age_hours: int = 72) -> None:
+        from v6_ai_radar import format_v6_scan_summary_html, run_v6_ai_radar_scan
+
+        days_label = max(1, round(max_age_hours / 24))
+        await message.answer(
+            f"🤖 Запускаю <b>AI-Reader v6</b> скан (US USD + KZ KZT • ≤{days_label} дн • 0 RUB/РФ • ИИ читает каждый заказ)..."
+        )
+        try:
+            report = await run_v6_ai_radar_scan(
+                storage=self.storage,
+                max_age_hours=max_age_hours,
+                limit=limit,
+                router_url=self.config.router_url,
+                model=self.config.router_model,
+                usd_kzt_rate=float(getattr(self.config, "usd_kzt_rate", 505.0) or 505.0),
+                include_browser_boards=True,
+                skip_already_in_db=False,
+                github_token=str(getattr(self.config, "github_token", "") or ""),
+            )
+            reply = format_v6_scan_summary_html(report, max_cards=limit)
+            # Chunk cleanly under Telegram's 4096-character limit
+            if len(reply) <= 3900:
+                await message.answer(reply, disable_web_page_preview=True)
+            else:
+                chunks = reply.split("\n\n")
+                buf = ""
+                for ch in chunks:
+                    if buf and len(buf) + len(ch) + 2 > 3900:
+                        await message.answer(buf, disable_web_page_preview=True)
+                        buf = ch
+                    else:
+                        buf = f"{buf}\n\n{ch}" if buf else ch
+                if buf:
+                    await message.answer(buf, disable_web_page_preview=True)
+        except Exception as exc:
+            logger.exception("v6 AI-Reader scan failed")
+            await message.answer(f"Ошибка v6 скана: <code>{html.escape(str(exc))}</code>")
+
     async def _handle_swarmscan(self, message: Message) -> None:
         if not self._is_admin_message(message):
             return
-        from us_bot_commands import handle_swarmscan_command
-
         raw_arg = _extract_command_arg(message.text)
-        await message.answer("🤖 Запускаю прямой AI-Swarm скан (0 бирж, 0 PayPal-only, Wise/Paysend → карта KZ)...")
-        reply = await handle_swarmscan_command(raw_arg, limit=8)
-        await message.answer(reply)
+        limit = 8
+        max_age_hours = 72
+        for tok in (raw_arg or "").split():
+            low = tok.lower()
+            if low.endswith("d") and low[:-1].isdigit():
+                max_age_hours = max(24, min(336, int(low[:-1]) * 24))
+            elif low.isdigit():
+                limit = max(1, min(15, int(low)))
+        await self._run_v6_manual_scan(message, limit=limit, max_age_hours=max_age_hours)
 
     async def _handle_blueprint(self, message: Message) -> None:
         if not self._is_admin_message(message):
@@ -1111,6 +1171,10 @@ class ScoutBot:
             return
         arg = _extract_command_arg(message.text).lower()
         target = arg.split()[0] if arg else "all"
+
+        if target in ("all", "v6", "swarm") and self._is_us_usd_card_mode():
+            await self._run_v6_manual_scan(message, limit=8)
+            return
 
         await message.answer(f"Запускаю сканирование ({html.escape(target)})...")
         try:
@@ -1895,40 +1959,84 @@ class ScoutBot:
             if not self.paused:
                 now = time.monotonic()
 
-                if self._is_source_type_enabled(SOURCE_TELEGRAM) and (
-                    self.last_tg_scan_ts == 0.0
-                    or now - self.last_tg_scan_ts >= self.config.poll_interval_sec
-                ):
-                    self.last_tg_scan_ts = now
-                    try:
-                        report = await self.scout_service.scan_once()
-                        if report.new_leads:
-                            await self.send_new_leads(bot, report.new_leads)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception:
-                        logger.exception("Background Telegram scan iteration failed")
-
-                any_external_enabled = any(
-                    self._is_source_type_enabled(st) for st in EXTERNAL_SOURCE_TYPES
-                )
-                if (
-                    any_external_enabled
-                    and hasattr(self.scout_service, "scan_external_once")
-                    and (
+                if self._is_us_usd_card_mode():
+                    if (
                         self.last_external_scan_ts == 0.0
                         or now - self.last_external_scan_ts >= self.config.external_poll_interval_sec
+                    ):
+                        self.last_external_scan_ts = now
+                        try:
+                            from v6_ai_radar import format_v6_order_card_html, run_v6_ai_radar_scan
+
+                            v6_report = await run_v6_ai_radar_scan(
+                                storage=self.storage,
+                                max_age_hours=72,
+                                limit=10,
+                                router_url=self.config.router_url,
+                                model=self.config.router_model,
+                                usd_kzt_rate=float(getattr(self.config, "usd_kzt_rate", 505.0) or 505.0),
+                                include_browser_boards=True,
+                                skip_already_in_db=True,
+                                github_token=str(getattr(self.config, "github_token", "") or ""),
+                            )
+                            for order in v6_report.accepted:
+                                if not order.is_new_in_db:
+                                    continue
+                                card_html = format_v6_order_card_html(order)
+                                kb = (
+                                    build_lead_keyboard(order.lead.id, lead=order.lead)
+                                    if order.lead.id is not None
+                                    else None
+                                )
+                                try:
+                                    await bot.send_message(
+                                        self.config.admin_chat_id,
+                                        card_html,
+                                        reply_markup=kb,
+                                        disable_web_page_preview=True,
+                                    )
+                                except Exception:
+                                    logger.exception("Failed sending v6 order card for %s", order.item.url)
+                                await asyncio.sleep(_SEND_INTERVAL_SEC)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            logger.exception("Background v6 AI-Reader scan iteration failed")
+                else:
+                    if self._is_source_type_enabled(SOURCE_TELEGRAM) and (
+                        self.last_tg_scan_ts == 0.0
+                        or now - self.last_tg_scan_ts >= self.config.poll_interval_sec
+                    ):
+                        self.last_tg_scan_ts = now
+                        try:
+                            report = await self.scout_service.scan_once()
+                            if report.new_leads:
+                                await self.send_new_leads(bot, report.new_leads)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            logger.exception("Background Telegram scan iteration failed")
+
+                    any_external_enabled = any(
+                        self._is_source_type_enabled(st) for st in EXTERNAL_SOURCE_TYPES
                     )
-                ):
-                    self.last_external_scan_ts = now
-                    try:
-                        ext_report = await self.scout_service.scan_external_once()
-                        if ext_report.new_leads:
-                            await self.send_new_leads(bot, ext_report.new_leads)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception:
-                        logger.exception("Background external radar iteration failed")
+                    if (
+                        any_external_enabled
+                        and hasattr(self.scout_service, "scan_external_once")
+                        and (
+                            self.last_external_scan_ts == 0.0
+                            or now - self.last_external_scan_ts >= self.config.external_poll_interval_sec
+                        )
+                    ):
+                        self.last_external_scan_ts = now
+                        try:
+                            ext_report = await self.scout_service.scan_external_once()
+                            if ext_report.new_leads:
+                                await self.send_new_leads(bot, ext_report.new_leads)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            logger.exception("Background external radar iteration failed")
 
                 if self.config.discovery_enabled and self._is_source_type_enabled(SOURCE_TELEGRAM):
                     if now - self.last_discovery_ts >= self.config.discovery_interval_sec:

@@ -150,15 +150,22 @@ async def handle_swarmscan_command(args: str = "", *, limit: int = 8) -> str:
             badge = html.escape(getattr(m.swarm_fit, "badge", "") or "⚡ SWARM")
             title = html.escape((m.item.title or "Untitled")[:90])
             src = html.escape(m.lead.source_key or "")
-            budget = html.escape(m.lead.budget or "USD")
+            raw_budget = str(m.lead.budget or "").strip()
+            budget = "Бюджет не указан" if (not raw_budget or "unspecified" in raw_budget.lower()) else html.escape(raw_budget)
             url = html.escape(m.item.url or "")
             bp_line = ""
             if m.blueprint is not None:
-                bp_line = (
-                    f"\n   ⚡ {m.blueprint.total_agents} агентов (~{m.blueprint.estimated_delivery_hours}ч) | "
-                    f"${m.blueprint.recommended_quote_usd:,.0f} via {html.escape(m.blueprint.recommended_rail)} "
-                    f"(на карту ~${m.blueprint.net_usd_on_card:,.0f} / {m.blueprint.net_kzt_on_card:,.0f} ₸)"
-                )
+                if getattr(m.blueprint, "budget_is_estimated", False) or "unspecified" in raw_budget.lower():
+                    bp_line = (
+                        f"\n   ⚡ {m.blueprint.total_agents} агентов (~{m.blueprint.estimated_delivery_hours}ч) | "
+                        f"Бюджет не указан (оплата: {html.escape(m.blueprint.recommended_rail)})"
+                    )
+                else:
+                    bp_line = (
+                        f"\n   ⚡ {m.blueprint.total_agents} агентов (~{m.blueprint.estimated_delivery_hours}ч) | "
+                        f"${m.blueprint.recommended_quote_usd:,.0f} via {html.escape(m.blueprint.recommended_rail)} "
+                        f"(на карту ~${m.blueprint.net_usd_on_card:,.0f} / {m.blueprint.net_kzt_on_card:,.0f} ₸)"
+                    )
             lines.append(
                 f"\n<b>{idx}. [{m.lead.relevance_score}] {title}</b>\n"
                 f"   {badge} | <code>{src}</code> | {budget}"

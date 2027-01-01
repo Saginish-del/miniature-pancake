@@ -96,7 +96,11 @@ class TestUSPresetsAndProposals(unittest.TestCase):
         self.assertTrue(len(pack.github_claim) > 0)
 
     def test_bot_config_defaults_false(self):
-        config = load_bot_config(require_bot_credentials=False, require_mtproto_credentials=False)
+        import os as _os
+        from unittest.mock import patch as _patch
+
+        with _patch.dict(_os.environ, {}, clear=True):
+            config = load_bot_config(env_path=None, require_bot_credentials=False, require_mtproto_credentials=False)
         self.assertFalse(config.us_usd_card_mode)
 
     def test_is_us_preset_logic_robust(self):

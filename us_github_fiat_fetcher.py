@@ -163,6 +163,13 @@ def parse_github_usd_issues(
         body = str(issue.get("body") or "").strip()
         html_url = str(issue.get("html_url") or "").strip()
 
+        # Reject random users begging maintainers with "[Bounty Proposal]" or non-maintainer issues
+        if re.search(r"\[?\s*bounty\s+proposal\b|proposing\s+a\s+(?:paid\s+contribution|documentation\s+bounty)", f"{title}\n{body[:400]}", re.IGNORECASE):
+            continue
+        assoc = str(issue.get("author_association") or "").strip().upper()
+        if assoc and assoc not in ("OWNER", "MEMBER", "COLLABORATOR"):
+            continue
+
         created_raw = str(issue.get("created_at") or issue.get("updated_at") or "").strip()
         if cutoff is not None and created_raw:
             created_dt = _parse_iso_datetime(created_raw)
