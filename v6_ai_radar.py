@@ -62,6 +62,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_USD_KZT_RATE = 505.0
 MAX_AI_CANDIDATES_PER_SCAN = 45
+_AI_SEEN_TTL_SEC = 86400.0
+_AI_SEEN_CACHE: dict[str, float] = {}
 
 
 @dataclass(slots=True)
@@ -239,12 +241,20 @@ async def run_v6_ai_radar_scan(
     report.after_dedup = len(deduped)
 
     # Stage 2: Fast deterministic pre-filter (age <=72h, zero RUB/RF, zero exchanges, zero obvious vacancies/beggars)
+    now_mono = time.monotonic()
     ai_candidates: list[ExternalItem] = []
     for item in deduped:
-        if skip_already_in_db and storage is not None:
-            ext_id = item.external_id or item.url
-            if ext_id and storage.has_external_lead(item.source_type, item.source_key, ext_id):
+        ext_id = item.external_id or item.url
+        cache_key = f"{item.source_type}:{ext_id}"
+        if skip_already_in_db:
+            seen_until = _AI_SEEN_CACHE.get(cache_key, 0.0)
+            if seen_until > now_mono:
                 continue
+            if storage is not None and ext_id:
+                existing = storage.get_lead_by_external_id(item.source_type, ext_id)
+                if existing is not None:
+                    _AI_SEEN_CACHE[cache_key] = now_mono + _AI_SEEN_TTL_SEC
+                    continue
 
         rejected, reason = check_fast_reject(
             item.title,
@@ -254,6 +264,8 @@ async def run_v6_ai_radar_scan(
         )
         if rejected:
             report.fast_rejected += 1
+            if skip_already_in_db and ext_id:
+                _AI_SEEN_CACHE[cache_key] = now_mono + _AI_SEEN_TTL_SEC
             if len(report.skipped_samples) < 40:
                 report.skipped_samples.append(
                     V6SkippedOrder(item.source_key, item.title[:90], item.url, reason, "Быстрый фильтр")
@@ -269,6 +281,8 @@ async def run_v6_ai_radar_scan(
         )
         if not kz_check.allowed:
             report.fast_rejected += 1
+            if skip_already_in_db and ext_id:
+                _AI_SEEN_CACHE[cache_key] = now_mono + _AI_SEEN_TTL_SEC
             if len(report.skipped_samples) < 40:
                 report.skipped_samples.append(
                     V6SkippedOrder(
@@ -299,8 +313,12 @@ async def run_v6_ai_radar_scan(
 
     accepted_pairs: list[tuple[ExternalItem, AIOrderVerdict]] = []
     for item, verdict in zip(ai_candidates, verdicts):
+        ext_id = item.external_id or item.url
+        cache_key = f"{item.source_type}:{ext_id}"
         if verdict.verdict != "ACCEPT":
             report.ai_rejected += 1
+            if verdict.checked_by_llm and ext_id:
+                _AI_SEEN_CACHE[cache_key] = now_mono + _AI_SEEN_TTL_SEC
             if len(report.skipped_samples) < 40:
                 report.skipped_samples.append(
                     V6SkippedOrder(
@@ -329,13 +347,13 @@ async def run_v6_ai_radar_scan(
         lead = _build_lead_from_v6(item, verdict, usd_kzt_rate=usd_kzt_rate)
         is_new = True
         if storage is not None:
-            saved_id = storage.save_lead(lead)
-            if saved_id is not None:
-                lead.id = saved_id
+            saved_lead, is_new = storage.save_lead(lead)
+            lead = saved_lead
+            if is_new:
                 report.new_leads.append(lead)
-                is_new = True
-            else:
-                is_new = False
+            ext_id = item.external_id or item.url
+            if ext_id:
+                _AI_SEEN_CACHE[f"{item.source_type}:{ext_id}"] = now_mono + _AI_SEEN_TTL_SEC
 
         bp: AISwarmBlueprint | None = None
         try:
