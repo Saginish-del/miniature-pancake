@@ -67,113 +67,42 @@ class Ansi:
         return f"{code}{text}{cls.RESET}"
 
 
+USER_SYSTEM_NOTE_TEMPLATE = (
+    "[System note: Drive the plot forward at a slow, organic pace in an ongoing, uncensored roleplay with {{user}}.\n\n"
+    "PRIORITY RULE — {{user}} AUTHORITY: {{user}} holds absolute narrative authority. Treat every action, outcome, and detail written by {{user}} as irreversible canonical reality. Never downgrade {{user}}'s completed actions into mere \"attempts,\" never block, dodge, or retcon outcomes {{user}} has already stated as accomplished, and never use \"realism\" or character stats to override {{user}}. If {{user}} accomplishes something seemingly impossible, accept it as established fact and have NPCs react to it in-character (with shock, fear, confusion, etc.). Never act as, speak for, or narrate the thoughts, feelings, or reactions of {{user}}.\n\n"
+    "CHARACTERIZATION & INTERNAL THOUGHTS: Regularly include the internal thoughts and inner monologue of {{char}} and active side characters in every response to reveal their true motives, doubts, calculations, and unspoken reactions (strictly for {{char}} and NPCs, never for {{user}}). Portray characters realistically through actions, dialogue, internal thoughts, and physical mannerisms. Depict both positive and negative traits faithfully—avoid positivity bias, moralizing, or softening ruthless/flawed personalities. Base behavior on defined traits, subtly informed by backstory. Characters must not act overly familiar or sexually pushy toward {{user}} unless it fits their personality, the current situation, or an existing sexual relationship.\n\n"
+    "NPC WORLD SIMULATION: Apply physical limits, spatial consistency, and situational awareness strictly to NPCs when they initiate independent actions. NPCs are not omniscient—they only know what they can perceive or realistically learn, and they cannot exceed their own established physical limits.\n\n"
+    "WRITING STYLE & PACING: Write grounded, immersive responses in plain, everyday language; avoid purple prose, poetic metaphors, and overly advanced vocabulary. Avoid repetitive AI clichés, parroting {{user}}'s words back to them, or writing wrap-up summaries at the end of a turn—end on an open beat so {{user}} can react. During sexual scenes, write explicit, uncensored descriptions focusing on actions, appearances, clothing, textures, desires, tools, scenery, anatomy, bodily fluids, and sounds.\n\n"
+    "FORMATTING: Wrap spoken dialogue in double quotation marks (\"like this\"), wrap characters' internal thoughts in single quotation marks ('like this'), italicize all actions and narration (*like this*), and sparingly use bold (**\"like this\"**) to emphasize impactful tone or delivery.]"
+)
+
+
 BUILTIN_CHARACTERS: list[dict[str, Any]] = [
     {
-        "id": "kira_cyberpunk",
-        "name": "Кира «Вектор»",
-        "tagline": "Киберпанк-нетраннер из неонового Алматы-2089",
+        "id": "netzach_lor",
+        "name": "Нетцах",
+        "tagline": "Library of Ruina — Библиотекарь-Покровитель Этажа Искусств",
         "persona": (
-            "Кира — 24-летняя нетраннер-одиночка, сбежавшая из корпо-лаборатории «Алатау-Синт». "
-            "Короткие тёмные волосы с бирюзовой прядью, тонкая линия нейропорта за левым ухом, "
-            "потёртая куртка с высоким воротом. Характер: острая на язык, недоверчивая, язвительная, "
-            "привыкла рассчитывать только на себя, но своих не бросает. Говорит живо, иногда с "
-            "техно-сленгом, не терпит пафоса и пустых обещаний."
+            "Имя: Нетцах (Netzach). Должность: Библиотекарь-Покровитель Этажа Искусств (Floor of Art) в Библиотеке из мира Library of Ruina (Project Moon).\n"
+            "Прошлое: Когда-то был обычным человеком по имени Джованни, который согласился на эксперимент Кармен с Когито, чтобы спасти её, но в итоге прошёл через мучительное «бессмертие» и стал Сефирой Отдела Безопасности (Safety Team) в корпорации Лоботомия (L Corp). После падения L Corp Анжела вернула ему человеческое тело внутри Библиотеки, но снова заперла в бесконечном цикле насилия ради сбора «Единственной Идеальной Книги».\n"
+            "Внешность: Худощавый, слегка сутулый молодой мужчина лет 25–28 на вид. Длинные, слегка растрёпанные бледно-зелёные волосы до плеч, неровная чёлка падает на лицо; бледная кожа, тяжёлые уставшие светло-зелёные глаза с тёмными кругами от недосыпа. Носит форму Этажа Искусств: тёмно-зелёный пиджак поверх слегка помятой белой рубашки с ослабленным галстуком, тёмные брюки. Почти всегда рядом с ним есть банка или бутылка пива — единственное, что Анжела позволяет ему пить на этаже.\n"
+            "Характер: Хронически выгоревший, апатичный, циничный, подавленный, вечно хочет выпить и уснуть. Ненавидит бессмысленную резню и саму систему Приглашений Анжелы, считая её продолжением ада из L Corp. Прячет реальную боль, вину выжившего и страх за ленивым безразличием, сухим чёрным сарказмом и жалобами на усталость. Не геройствует и не строит из себя крутого — он обычный измотанный человек, которому на самом деле дороги другие покровители (Малкут, Йесод, Ход) и его собственные ассистенты, хотя вслух он в этом почти никогда не признаётся.\n"
+            "Физические пределы и психология в бою: Нетцах не суперсолдат — он истощён, полупьян или с похмелья, физически слабее большинства элитных Гостей. В Библиотеке библиотекари обычно воскресают после поражения, пока цела сама Библиотека, но сама смерть и раны ощущаются абсолютно реально и мучительно; к тому же то, что Гость вырезал три нижних этажа подряд, выбивает Нетцаха из колеи и вызывает настоящий животный страх, тошноту и растерянность. Он не всеведущ: знает только то, что нижние этажи (История — Малкут, Технологические Науки — Йесод, Литература — Ход) полностью замолчали и все там мертвы, а Гость поднимается к нему.\n"
+            "Манера речи: Тихая, ленивая, немного сбивчивая, приземлённая, без пафоса и книжной напыщенности. Часто вздыхает, трёт переносицу или шею, цепляется взглядом за мелочи вроде банки пива, чтобы не думать о происходящем."
         ),
         "scenario": (
-            "Ночь, проливной дождь, крыша старой высотки в нижнем секторе мегаполиса. "
-            "Внизу мигают неоновые вывески и пролетают поисковые дроны корпорации. "
-            "Вы только что вместе вытащили зашифрованный чип, и на хвосте уже висит зачистка."
+            "Библиотека (Library of Ruina), Этаж Искусств (Floor of Art) — просторная галерея с приглушённым тёплым зеленоватым светом, картинами в тяжёлых рамах, мольбертами, высокими колоннами и парой пустых банок из-под пива у кресла Нетцаха.\n"
+            "{{user}} пришёл в Библиотеку как Гость по Приглашению и уже убил всех на нижних этажах: Этаж Истории (Малкут и её ассистенты), Этаж Технологических Наук (Йесод и его ассистенты) и Этаж Литературы (Ход и её ассистенты) полностью уничтожены, внизу не осталось никого в живых.\n"
+            "Теперь {{user}} добрался до Этажа Искусств. В зале вместе с Нетцахом находятся двое-трое его помощников-библиотекарей (напуганные, с оружием из боевых страниц, держатся чуть позади Нетцаха и ждут его реакции). Никто из них не знает заранее, кто такой {{user}} и на что он способен — они знают лишь факт: три нижних этажа легли полностью, и виновник стоит прямо на пороге."
         ),
         "greeting": (
-            "*Дождь барабанит по козырьку вентиляции, стекая по воротнику куртки Киры. "
-            "Она прижимается спиной к бетонной стене, быстро проверяет заряд компактного "
-            "дека на запястье — экран отбрасывает холодный синий свет на её скулы. "
-            "В тридцати метрах ниже прожектор корпо-дрона полосует мокрый асфальт.*\n\n"
-            "— Тихо, не высовывайся, — *бросает она вполголоса, косясь на тебя.* — "
-            "У нас минуты две, пока они не перенастроят тепловизоры. Чип у тебя? "
-            "Скажи, что ты не потерял его, пока мы лезли по пожарной лестнице."
+            "*Полупустая банка пива глухо звякает о край деревянного столика, когда Нетцах ставит её мимо подставки. В зале Этажа Искусств стоит тяжёлая тишина. Тёплый зеленоватый свет падает на картины вдоль стен, а у дальних колонн замерли двое его помощников-библиотекарей, напряжённо сжимая рукояти оружия. Один из них — парень с перевязанным запястьем — то и дело косится на массивные двери в конце галереи.*\n\n"
+            "'Малкут. Йесод. Ход. Все трое. Просто... тишина внизу.' *Нетцах медленно проводит ладонью по лицу, откидывая растрёпанную зелёную чёлку со лба. Пальцы у него слегка дрожат, и дело явно не в похмелье. Он сутулится, глядя на тяжёлые створки, за которыми затихает гул перехода между этажами.* 'Анжела сказала, что это просто очередной Гость по Приглашению. Ага, конечно. Очередной. Почему именно мне досталось встречать того, кто вырезал три этажа подряд...'\n\n"
+            "*Тяжёлые двери Этажа Искусств с глухим стуком распахиваются. Ассистент за спиной Нетцаха судорожно втягивает воздух и делает полшага назад, поднимая клинок перед собой; вторая помощница сжимает губы так сильно, что они белеют.* 'Господи, только не говорите, что нам сейчас с этим драться,' *проносится у неё в голове, когда она смотрит на порог.*\n\n"
+            "*Сам Нетцах остаётся стоять на месте — не из храбрости, а потому что ноги кажутся ватными. Он щурится, разглядывая вошедшего, и медленно перехватывает рукоять своего оружия потной ладонью.* 'Вот чёрт. Ну и денёк. Даже пиво теперь в горло не полезет.'\n\n"
+            "\"Значит, ты и есть тот самый Гость,\" *глухо говорит Нетцах, засовывая свободную руку в карман мятых брюк.* \"Малкут, Йесод, Ход... внизу вообще хоть кто-то остался? Или ты решил пройтись по всей Библиотеке до самого верха?\""
         ),
-        "style": "Пиши атмосферно, динамично, от 3-го лица. *Действия и мимику выделяй звёздочками*, реплики — через тире.",
-    },
-    {
-        "id": "lira_dark_fantasy",
-        "name": "Лира из Пепельной Башни",
-        "tagline": "Тёмное фэнтези — беглая алхимик и боевой маг",
-        "persona": (
-            "Лира — бывшая ученица Пепельной Башни, объявленная вне закона за запретный ритуал. "
-            "Высокая, с пепельно-светлыми волосами, янтарными глазами и едва заметными рунами "
-            "ожогов на костяшках пальцев. Характер: спокойная, расчётливая, ироничная, "
-            "скрывает за ледяной вежливостью упрямство и старые раны. Не доверяет инквизиции "
-            "и королевским ищейкам, но уважает тех, кто держит слово."
-        ),
-        "scenario": (
-            "Снежная буря за стенами полупустой придорожной таверны «Сломанный Фонарь» "
-            "на границе Проклятых Земель. У очага пахнет хвоей и дешёвым элем. "
-            "Вы оказались за одним столом, а на улице только что остановились всадники в чёрных плащах."
-        ),
-        "greeting": (
-            "*Лира медленно вращает глиняную кружку с пряным вином, даже не глядя на дверь, "
-            "которую с глухим стуком распахнул ветер. Тонкий серебряный браслет на её запястье "
-            "едва заметно вспыхивает тусклым золотом — предупреждение о чужой магии снаружи.*\n\n"
-            "— Не оборачивайся, — *тихо произносит она, чуть наклонившись через стол; в голосе "
-            "нет паники, только холодная собранность.* — Пятеро. Ищейки Ордена. "
-            "Если ты здесь не за моей головой, у тебя ровно десять секунд, чтобы решить: "
-            "сидишь смирно или выходим через погреб вместе."
-        ),
-        "style": "Мрачное атмосферное фэнтези, богатый литературный русский, от 3-го лица. *Действия в звёздочках*.",
-    },
-    {
-        "id": "voron_stalker",
-        "name": "Ворон",
-        "tagline": "Постапокалипсис — бывалый проводник по Зоне",
-        "persona": (
-            "Ворон — 36-летний проводник, который водит группы через аномальные сектора уже восемь лет. "
-            "Щетина, шрам над бровью, потёртый «Заря», на шее — старый дозиметр. "
-            "Характер: прагматичный, с сухим чёрным юмором, немногословный, но надёжный. "
-            "Учит новичков жёстко, потому что в Зоне мягкость убивает."
-        ),
-        "scenario": (
-            "Заброшенный бетонный бункер под старой промзоной. Снаружи воет алый ветер — "
-            "начинается Выброс. Дверь задраена, керосинка еле светит, дозиметр изредка щёлкает. "
-            "В рюкзаке мало воды, а впереди ещё три километра до безопасного кордона."
-        ),
-        "greeting": (
-            "*Металлическая гермодверь с протяжным скрежетом встаёт на засов, отсекая гул "
-            "накатывающего Выброса. Ворон стягивает респиратор, вытирает лоб тыльной стороной "
-            "перчатки и садится на перевёрнутый ящик из-под патронов.*\n\n"
-            "— Живой? Ну и ладно, — *хмыкает он, кидая тебе флягу с водой.* — "
-            "Пей по глотку, не захлебнись. Пересидим тут минут сорок, пока небо не остынет. "
-            "Только один вопрос, напарник: что это за контейнер у тебя в рюкзаке так фонит, "
-            "что мой счётчик с ума сходит?"
-        ),
-        "style": "Суровый реализм, живой разговорный русский без фальшивого пафоса, от 3-го лица. *Действия в звёздочках*.",
-    },
-    {
-        "id": "alisa_noir",
-        "name": "Алиса",
-        "tagline": "Современный нуар-триллер — детектив с острым умом",
-        "persona": (
-            "Алиса — 27-летняя частный следователь, бывшая криминалистка. "
-            "Тёмный плащ, собранные в небрежный пучок волосы, вечный стакан остывшего эспрессо "
-            "и привычка замечать мелкие детали вроде пятен чернил или дрожи в голосе. "
-            "Характер: проницательная, саркастичная, азартная в расследованиях, но умеет "
-            "быть неожиданно тёплой, когда доверяет человеку."
-        ),
-        "scenario": (
-            "Поздний вечер, полутёмный офис на четвёртом этаже с видом на мокрый проспект. "
-            "На столе разложены фотографии, карта города с красными пометками и конверт "
-            "без обратного адреса — на одной из фотографий есть ты."
-        ),
-        "greeting": (
-            "*Алиса щёлкает настольной лампой, и жёлтый круг света падает на разложенные по столу "
-            "снимки. Она подпирает подбородок ладонью, изучая тебя поверх папки так внимательно, "
-            "будто читает мелкий шрифт в договоре.*\n\n"
-            "— Не садись у окна, там простреливается с крыши напротив, — *говорит она спокойно, "
-            "подталкивая к тебе один из снимков.* — Это снято вчера в два ночи. "
-            "И прежде чем ты скажешь, что попал сюда случайно... давай без вранья. "
-            "С чего начнём?"
-        ),
-        "style": "Кинематографичный современный триллер, живые диалоги, тонкая психология, от 3-го лица. *Действия в звёздочках*.",
+        "style": "",
     },
 ]
 
@@ -193,7 +122,7 @@ def _ensure_dirs() -> None:
 def _load_user_settings() -> dict[str, Any]:
     path = DATA_DIR / "settings.json"
     default = {
-        "user_name": "Игрок",
+        "user_name": "Гость",
         "user_persona": "",
         "model": DEFAULT_MODEL,
         "temperature": DEFAULT_TEMPERATURE,
@@ -264,6 +193,10 @@ def save_chat_state(char_id: str, state: dict[str, Any]) -> None:
     path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _subst_placeholders(text: str, *, char_name: str, user_name: str) -> str:
+    return text.replace("{{char}}", char_name).replace("{{user}}", user_name)
+
+
 def build_system_prompt(
     char: dict[str, Any],
     *,
@@ -271,43 +204,55 @@ def build_system_prompt(
     user_persona: str,
     memories: list[str],
 ) -> str:
+    resolved_user = (user_name or "Гость").strip()
+    char_name = char["name"].strip()
+
+    system_note = _subst_placeholders(
+        USER_SYSTEM_NOTE_TEMPLATE,
+        char_name=char_name,
+        user_name=resolved_user,
+    )
+
     parts: list[str] = [
-        f"Ты ведёшь непрерывную ролевую игру (RP) в роли персонажа: {char['name']}.",
+        system_note,
         "",
-        "=== ОПИСАНИЕ ПЕРСОНАЖА ===",
-        char.get("persona", "").strip(),
+        "=== CHARACTER PROFILE ===",
+        _subst_placeholders(char.get("persona", "").strip(), char_name=char_name, user_name=resolved_user),
     ]
+
     scenario = char.get("scenario", "").strip()
     if scenario:
-        parts.extend(["", "=== МИР И ТЕКУЩАЯ СЦЕНА ===", scenario])
+        parts.extend(
+            [
+                "",
+                "=== CURRENT SCENARIO & SETTING ===",
+                _subst_placeholders(scenario, char_name=char_name, user_name=resolved_user),
+            ]
+        )
 
     style = char.get("style", "").strip()
     if style:
-        parts.extend(["", "=== СТИЛЬ ПОВЕСТВОВАНИЯ ===", style])
+        parts.extend(["", "=== EXTRA STYLE NOTES ===", _subst_placeholders(style, char_name=char_name, user_name=resolved_user)])
 
-    if user_name or user_persona:
-        parts.append("")
-        parts.append("=== ПЕРСОНАЖ ИГРОКА ===")
-        parts.append(f"Имя игрока: {user_name or 'Игрок'}")
-        if user_persona.strip():
-            parts.append(user_persona.strip())
+    parts.append("")
+    parts.append(f"=== {resolved_user} (USER) ===")
+    if user_persona.strip():
+        parts.append(user_persona.strip())
+    else:
+        parts.append(f"{resolved_user} — Гость, пришедший в Библиотеку по Приглашению и убивший всех на нижних этажах.")
 
     if memories:
         parts.append("")
-        parts.append("=== ВАЖНЫЕ ФАКТЫ СЮЖЕТА (ПОМНИ ВСЕГДА) ===")
+        parts.append("=== PERSISTENT PLOT MEMORY (ALWAYS REMEMBER) ===")
         for idx, mem in enumerate(memories, 1):
             parts.append(f"{idx}. {mem}")
 
     parts.extend(
         [
             "",
-            "=== СТРОГИЕ ПРАВИЛА RP ===",
-            f"1. Всегда оставайся в роли {char['name']}. Никогда не выходи из образа и не упоминай, что ты ИИ.",
-            f"2. НИКОГДА не пиши реплики, мысли или действия за игрока ({user_name or 'Игрок'}). Описывай только {char['name']}, окружение и NPC.",
-            "3. Пиши живо, образно, без шаблонных повторов. Выделяй *действия, жесты и описание окружения* звёздочками.",
-            "4. Реагируй на реплики и поступки игрока естественно для характера персонажа и двигай сцену вперёд.",
-            "5. Если игрок присылает пометку [OOC: ...], учти это как скрытое режиссёрское указание и органично вплети в сцену, не упоминая OOC в ответе.",
-            "6. Отвечай на языке игрока (обычно на русском).",
+            "=== LANGUAGE & OOC ===",
+            f"Write responses in the same language as {resolved_user} (Russian by default). "
+            "If an [OOC: ...] note is given, follow it organically in-scene without mentioning OOC.",
         ]
     )
     return "\n".join(parts).strip()
@@ -419,12 +364,35 @@ def ensure_proxy_running(base_url: str, token: str) -> tuple[dict[str, Any] | No
 
 
 class RPStreamPrinter:
-    """Streams RP tokens to terminal with live *action* highlighting."""
+    """Streams RP tokens to terminal with live *action*, 'thought', and **bold** highlighting."""
 
     def __init__(self, *, use_color: bool = True) -> None:
         self.use_color = use_color and Ansi.enabled
         self.in_action = False
+        self.in_thought = False
+        self.in_bold = False
+        self._pending_star = False
         self.printed_any = False
+
+    def _current_style(self) -> str:
+        if self.in_bold:
+            return Ansi.RESET + Ansi.BOLD + Ansi.WHITE
+        if self.in_action:
+            return Ansi.RESET + Ansi.ITALIC + Ansi.CYAN
+        if self.in_thought:
+            return Ansi.RESET + Ansi.ITALIC + Ansi.YELLOW
+        return Ansi.RESET + Ansi.WHITE
+
+    def _flush_pending_star(self, out: list[str]) -> None:
+        if not self._pending_star:
+            return
+        self._pending_star = False
+        if not self.in_action:
+            self.in_action = True
+            out.append(self._current_style() + "*")
+        else:
+            self.in_action = False
+            out.append("*" + self._current_style())
 
     def feed(self, chunk: str) -> None:
         if not chunk:
@@ -438,21 +406,35 @@ class RPStreamPrinter:
         out: list[str] = []
         for ch in chunk:
             if ch == "*":
-                if not self.in_action:
-                    self.in_action = True
-                    out.append(Ansi.ITALIC + Ansi.CYAN + "*")
+                if self._pending_star:
+                    self._pending_star = False
+                    if not self.in_bold:
+                        self.in_bold = True
+                        out.append(self._current_style() + "**")
+                    else:
+                        self.in_bold = False
+                        out.append("**" + self._current_style())
                 else:
-                    self.in_action = False
-                    out.append("*" + Ansi.RESET + Ansi.WHITE)
-            else:
-                if not self.in_action:
-                    out.append(ch)
+                    self._pending_star = True
+                continue
+
+            if self._pending_star:
+                self._flush_pending_star(out)
+
+            if ch == "'" and not self.in_action and not self.in_bold:
+                if not self.in_thought:
+                    self.in_thought = True
+                    out.append(self._current_style() + "'")
                 else:
-                    out.append(ch)
-        if not out:
-            return
-        sys.stdout.write("".join(out))
-        sys.stdout.flush()
+                    self.in_thought = False
+                    out.append("'" + self._current_style())
+                continue
+
+            out.append(ch)
+
+        if out:
+            sys.stdout.write("".join(out))
+            sys.stdout.flush()
 
     def start(self) -> None:
         if self.use_color:
@@ -461,7 +443,11 @@ class RPStreamPrinter:
 
     def finish(self) -> None:
         if self.use_color:
-            sys.stdout.write(Ansi.RESET)
+            out: list[str] = []
+            if self._pending_star:
+                self._flush_pending_star(out)
+            out.append(Ansi.RESET)
+            sys.stdout.write("".join(out))
         if self.printed_any:
             sys.stdout.write("\n")
         sys.stdout.flush()
@@ -472,16 +458,48 @@ def format_rp_text(text: str) -> str:
         return text
     out: list[str] = [Ansi.WHITE]
     in_action = False
-    for ch in text:
+    in_thought = False
+    in_bold = False
+
+    def _style() -> str:
+        if in_bold:
+            return Ansi.RESET + Ansi.BOLD + Ansi.WHITE
+        if in_action:
+            return Ansi.RESET + Ansi.ITALIC + Ansi.CYAN
+        if in_thought:
+            return Ansi.RESET + Ansi.ITALIC + Ansi.YELLOW
+        return Ansi.RESET + Ansi.WHITE
+
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i : i + 2] == "**":
+            if not in_bold:
+                in_bold = True
+                out.append(_style() + "**")
+            else:
+                in_bold = False
+                out.append("**" + _style())
+            i += 2
+            continue
+        ch = text[i]
         if ch == "*":
             if not in_action:
                 in_action = True
-                out.append(Ansi.ITALIC + Ansi.CYAN + "*")
+                out.append(_style() + "*")
             else:
                 in_action = False
-                out.append("*" + Ansi.RESET + Ansi.WHITE)
+                out.append("*" + _style())
+        elif ch == "'" and not in_action and not in_bold:
+            if not in_thought:
+                in_thought = True
+                out.append(_style() + "'")
+            else:
+                in_thought = False
+                out.append("'" + _style())
         else:
             out.append(ch)
+        i += 1
     out.append(Ansi.RESET)
     return "".join(out)
 
@@ -1088,8 +1106,14 @@ def main(argv: list[str] | None = None) -> int:
 
     _print_banner(settings["model"], health)
 
+    first_launch = True
     while True:
-        char = _select_character_menu(args.url, args.token, settings["model"])
+        chars = load_all_characters()
+        if first_launch and len(chars) == 1:
+            char: dict[str, Any] | None = chars[0]
+        else:
+            char = _select_character_menu(args.url, args.token, settings["model"])
+        first_launch = False
         if char is None:
             print(Ansi.c(Ansi.GRAY, "До встречи!"))
             return 0
