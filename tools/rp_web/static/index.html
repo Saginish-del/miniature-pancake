@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Floor of Art — Netzach RP</title>
+  <meta name="description" content="Интерактивный веб-чат для ролевой игры с Нетцахом (Library of Ruina — Этаж Искусств) поверх локального Gemini-прокси.">
+  <meta name="theme-color" content="#0e1210">
+  <link rel="icon" type="image/jpeg" href="/assets/netzach.jpg">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/layout.css">
+  <link rel="stylesheet" href="/static/css/chat.css">
+  <link rel="stylesheet" href="/static/css/modals.css">
+</head>
+<body>
+  <div id="app-shell">
+    <div id="drawer-backdrop"></div>
+
+    <aside id="side-drawer" aria-label="Панель управления Этажом Искусств">
+      <div class="drawer-hero">
+        <button id="btn-drawer-close" class="btn btn-ghost drawer-close-btn" type="button" aria-label="Закрыть панель">&times;</button>
+        <img id="drawer-char-avatar" src="/assets/netzach.jpg" alt="Нетцах" class="drawer-hero-avatar">
+        <h2 id="drawer-char-name" class="drawer-hero-title">Нетцах</h2>
+        <p id="drawer-char-subtitle" class="drawer-hero-subtitle">Покровитель Этажа Искусств</p>
+      </div>
+
+      <nav id="drawer-tabs" role="tablist">
+        <button type="button" class="drawer-tab-btn is-active" data-tab="character" role="tab">Персонаж</button>
+        <button type="button" class="drawer-tab-btn" data-tab="memory" role="tab">Память</button>
+        <button type="button" class="drawer-tab-btn" data-tab="sessions" role="tab">Сессии</button>
+        <button type="button" class="drawer-tab-btn" data-tab="settings" role="tab">Опции</button>
+      </nav>
+
+      <div class="drawer-content">
+        <section id="tab-panel-character" class="tab-panel is-active"></section>
+        <section id="tab-panel-memory" class="tab-panel"></section>
+        <section id="tab-panel-sessions" class="tab-panel"></section>
+        <section id="tab-panel-settings" class="tab-panel"></section>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header id="top-header">
+        <div class="header-left">
+          <button id="btn-drawer-toggle" type="button" aria-label="Открыть панель настроек">☰</button>
+          <img id="header-avatar-img" src="/assets/netzach.jpg" alt="Нетцах" class="header-avatar">
+          <div class="header-titles">
+            <h1 id="header-char-name">Нетцах</h1>
+            <span class="header-subtitle">Этаж Искусств • Библиотека</span>
+          </div>
+        </div>
+
+        <div class="header-right">
+          <span id="header-model-badge" title="Текущая модель Gemini">gemini-3.5-flash-lite</span>
+          <div class="proxy-pill" title="Статус локального Gemini прокси">
+            <span id="proxy-status-dot"></span>
+            <span id="proxy-status-text">Проверка...</span>
+          </div>
+        </div>
+      </header>
+
+      <main id="chat-viewport">
+        <div id="chat-messages"></div>
+        <button id="scroll-bottom-btn" type="button" aria-label="Прокрутить вниз">↓</button>
+      </main>
+
+      <form id="composer-form" autocomplete="off">
+        <div id="quick-inserts">
+          <button type="button" class="quick-chip insert-chip" data-tag="action">*действие*</button>
+          <button type="button" class="quick-chip insert-chip" data-tag="dialogue">"речь"</button>
+          <button type="button" class="quick-chip insert-chip" data-tag="thought">'мысль'</button>
+          <button type="button" class="quick-chip insert-chip" data-tag="OOC">OOC</button>
+        </div>
+        <div class="composer-row">
+          <button type="button" id="btn-ooc-toggle" title="Режиссёрский режим OOC">OOC</button>
+          <textarea id="composer-input" rows="1" placeholder="Опиши действие *в звёздочках* или реплику &quot;в кавычках&quot;..."></textarea>
+          <button type="submit" id="btn-send" aria-label="Отправить">➤</button>
+          <button type="button" id="btn-stop" style="display:none" aria-label="Остановить генерацию">■</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="new-char-modal" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="new-char-modal-title">
+        <div class="modal-header">
+          <h3 id="new-char-modal-title">Новый персонаж</h3>
+          <button type="button" id="btn-close-char-modal" class="btn btn-ghost" aria-label="Закрыть">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="field-group">
+            <label for="new-char-idea">Сгенерировать через ИИ по 1 фразе</label>
+            <textarea id="new-char-idea" rows="3" placeholder="Например: Роланд из Library of Ruina, уставший фиксер в чёрном костюме..."></textarea>
+          </div>
+          <div class="modal-actions-row">
+            <button type="button" id="btn-gen-char" class="btn btn-primary">Сгенерировать ИИ</button>
+          </div>
+          <hr class="modal-divider">
+          <div class="field-group">
+            <label for="manual-char-name">Или создать вручную — имя</label>
+            <input type="text" id="manual-char-name" placeholder="Имя персонажа">
+          </div>
+          <div class="field-group">
+            <label for="manual-char-persona">Описание / характер</label>
+            <textarea id="manual-char-persona" rows="3" placeholder="Внешность, характер, мир..."></textarea>
+          </div>
+          <div class="field-group">
+            <label for="manual-char-greeting">Первое сообщение</label>
+            <textarea id="manual-char-greeting" rows="3" placeholder="*Действие.* 'Мысль.' &quot;Реплика.&quot;"></textarea>
+          </div>
+          <div class="modal-actions-row">
+            <button type="button" id="btn-manual-char" class="btn btn-secondary">Создать вручную</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast-container" aria-live="polite"></div>
+  </div>
+
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/formatter.js"></script>
+  <script src="/static/js/state.js"></script>
+  <script src="/static/js/chat_view.js"></script>
+  <script src="/static/js/drawer.js"></script>
+  <script src="/static/js/composer.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
